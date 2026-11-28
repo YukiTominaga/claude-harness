@@ -310,6 +310,88 @@ def main():
         shutil.rmtree(root, ignore_errors=True)
         shutil.rmtree(root + "-fixtures", ignore_errors=True)
 
+    # ---- handing known issues to the next sprint, and closing the ones it takes
+    root, base = new_project()
+    try:
+        def criteria(**results):
+            return [{"id": cid.replace("_", "-"), "text": "t", "result": result, "evidence": "e"} for cid, result in results.items()]
+
+        def sprint_verdict(sprint, round_number, blocking=(), non_blocking=(), **results):
+            return dict(verdict(round_number, blocking, non_blocking, phase="sprint", sprint=sprint), criteria=criteria(**results))
+
+        def record_sprint(sprint, round_number, contract_text=None, **kwargs):
+            """Record a verdict from the sprint's own directory, where its contract sits."""
+            directory = f".harness/sprints/{sprint:02d}"
+            if contract_text is not None:
+                write(root, f"{directory}/contract.md", contract_text)
+            return run(root, "record", write(root, f"{directory}/verdict.json", sprint_verdict(sprint, round_number, **kwargs)))
+
+        def carry(sprint):
+            out = os.path.join(root, f".harness/sprints/{sprint:02d}/known-issues.json")
+            proc = run(root, "carry", "--sprint", str(sprint), "--out", out)
+            return proc, json.load(open(out))
+
+        proc, handed = carry(1)
+        check("the first sprint is handed an empty list, not no file", proc.returncode == 0 and handed == {"sprint": 1, "issues": []}, handed)
+
+        record_sprint(1, 1, blocking=[issue("B-1", summary="delete does not commit")],
+                      non_blocking=[issue("N-1", file="app/cli.py", summary="slow list"), issue("N-2", file="web/page.html", summary="no empty state")])
+        proc, handed = carry(1)
+        check("a sprint is not handed its own issues", handed["issues"] == [], handed)
+        commit(root, "# fixed delete\n")
+        record_sprint(1, 2, non_blocking=[issue("N-2", file="web/page.html", summary="no empty state")])
+
+        proc, handed = carry(2)
+        check("the next sprint is handed what nobody has shown fixed — open and unconfirmed, not resolved",
+              [(i["ref"], i["status"]) for i in handed["issues"]] == [("sprint-01/N-2", "open"), ("sprint-01/N-1", "unconfirmed")]
+              and "2 known issue(s) handed to sprint 2: 0 blocking, 2 non-blocking" in proc.stdout, (handed, proc.stdout))
+        check("each handed issue carries what is needed to try it again",
+              handed["issues"][0]["repro"] == ["x"] and handed["issues"][0]["expected"] == "e" and handed["issues"][0]["file"] == "web/page.html", handed["issues"][0])
+
+        contract_text = ("# Sprint 02 contract\n\n## Acceptance criteria\n- **AC-1** — a\n- **AC-2** — b\n- **AC-3** — c\n\n"
+                         "## Known issues\n- sprint-01/N-2 — taken: AC-2, AC-3\n- sprint-01/N-1 — left: not in the code this sprint opens\n"
+                         "- sprint-01/B-1 — taken: AC-1\n- sprint-09/N-9 — taken: AC-1\n")
+        record_sprint(2, 1, contract_text, blocking=[issue("B-1", file="app/b.py", summary="cards cannot be dragged")], AC_1="pass", AC_2="pass", AC_3="fail")
+        by_ref = {h["ref"]: h for h in history(root)["issues"]}
+        check("a taken issue stays open while one of its criteria fails", by_ref["sprint-01/N-2"]["status"] == "open" and by_ref["sprint-01/N-2"]["closedBy"] is None, by_ref["sprint-01/N-2"])
+
+        closing = commit(root, "# empty state added\n")
+        proc = record_sprint(2, 2, AC_1="pass", AC_2="pass", AC_3="pass")
+        by_ref = {h["ref"]: h for h in history(root)["issues"]}
+        check("when every criterion named for it passes, the sprint that took it has closed it",
+              by_ref["sprint-01/N-2"]["status"] == "resolved" and by_ref["sprint-01/N-2"]["goneAtCommit"] == closing
+              and by_ref["sprint-01/N-2"]["closedBy"] == {"scope": "sprint-02", "round": 2, "criteria": ["AC-2", "AC-3"]}
+              and "sprint-01/N-2 closed by AC-2, AC-3" in proc.stdout, (by_ref["sprint-01/N-2"], proc.stdout))
+        check("an issue the contract left is not closed", by_ref["sprint-01/N-1"]["status"] == "unconfirmed", by_ref["sprint-01/N-1"])
+        closures = [e for e in log_lines(root) if e.get("kind") == "closure"]
+        check("an issue the log does not know gets no closure, and each round keeps its own",
+              [(c["round"], c["ref"]) for c in closures] == [(1, "sprint-01/B-1"), (2, "sprint-01/N-2"), (2, "sprint-01/B-1")], closures)
+        check("an issue its own sprint already resolved keeps that account of it",
+              by_ref["sprint-01/B-1"]["closedBy"] is None and by_ref["sprint-01/B-1"]["goneInRound"] == 2, by_ref["sprint-01/B-1"])
+        proc = run(root, "issues")
+        check("the text form says which sprint closed it, and by what",
+              f"sprint-01/N-2  non-blocking  rounds 1, 2; taken by sprint-02 as AC-2, AC-3, passed in round 2 at {closing[:7]}" in proc.stdout, proc.stdout)
+        proc, handed = carry(3)
+        check("a closed issue is not handed on; a left one is",
+              [i["ref"] for i in handed["issues"]] == ["sprint-01/N-1"], handed)
+
+        record_sprint(2, 2, AC_1="pass", AC_2="pass", AC_3="pass")
+        check("recording the closing round again does not double its closures",
+              len([e for e in log_lines(root) if e.get("kind") == "closure"]) == 3, [e for e in log_lines(root) if e.get("kind") == "closure"])
+        record_sprint(2, 3, AC_1="pass", AC_2="fail", AC_3="pass")
+        by_ref = {h["ref"]: h for h in history(root)["issues"]}
+        check("if a later round of that sprint fails the criterion, the issue is open again",
+              by_ref["sprint-01/N-2"]["status"] == "open" and by_ref["sprint-01/N-2"]["closedBy"] is None, by_ref["sprint-01/N-2"])
+
+        run(root, "record", fixture(root, "final.json", dict(verdict(1), criteria=criteria(SPEC_1="pass"))))
+        check("a final round closes nothing, with or without a contract beside it",
+              len([e for e in log_lines(root) if e.get("kind") == "closure" and e.get("phase") == "final"]) == 0)
+        proc = run(root, "carry", "--out", os.path.join(root, "x.json"))
+        check("carry needs to know which sprint it is for", proc.returncode != 0)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(root + "-fixtures", ignore_errors=True)
+
     # ---- a log written before rounds had their own line
     root, base = new_project()
     try:

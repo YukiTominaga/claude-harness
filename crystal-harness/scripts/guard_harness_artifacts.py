@@ -77,7 +77,12 @@ CODEX_REVIEW_LEAF = "codex-review.md"
 TEST_CHANGES_LEAF = "test-changes.json"
 # The project rules this round's diff triggered, written by scripts/rules.py.
 RULES_TO_CHECK_LEAF = "rules-to-check.json"
-COMMISSIONED_LEAVES = (CODEX_REVIEW_LEAF, TEST_CHANGES_LEAF, RULES_TO_CHECK_LEAF)
+# The issues nobody has shown fixed, handed to a sprint before its contract is
+# drafted (scripts/rules.py carry). validate_contract.py holds the contract to
+# this list, so a generator that could edit it could drop the issue it would
+# rather not account for.
+KNOWN_ISSUES_LEAF = "known-issues.json"
+COMMISSIONED_LEAVES = (CODEX_REVIEW_LEAF, TEST_CHANGES_LEAF, RULES_TO_CHECK_LEAF, KNOWN_ISSUES_LEAF)
 # The generator's notes. Until 0.16.0 they were report.md, which Claude Code's
 # Write tool refuses to any subagent (it rejects /^(REPORT|SUMMARY|FINDINGS|
 # ANALYSIS).*\.md$/i before hooks run). A round directory from an older run can
@@ -191,7 +196,7 @@ def is_verdict_artifact(parts):
 
 
 def is_commissioned(parts):
-    """.harness/{sprints,final}/NN/{codex-review.md,test-changes.json}"""
+    """.harness/{sprints,final}/NN/{codex-review.md,test-changes.json,rules-to-check.json,known-issues.json}"""
     return (
         len(parts) == 4
         and parts[0] == ".harness"

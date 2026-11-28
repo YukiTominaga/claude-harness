@@ -143,6 +143,11 @@ def cases(root):
         ("gen -> rules-to-check.json", write(gen, ".harness/final/02/rules-to-check.json", root), DENY),
         ("eval -> rules.json", write(ev, ".harness/rules.json", root), DENY),
         ("eval -> rules-to-check.json", write(ev, ".harness/final/02/rules-to-check.json", root), DENY),
+        # The list of known issues a contract is held to: the generator would be
+        # choosing what it has to account for, the evaluator what it reviews against.
+        ("gen -> known-issues.json", write(gen, ".harness/sprints/02/known-issues.json", root), DENY),
+        ("eval -> known-issues.json", write(ev, ".harness/sprints/02/known-issues.json", root), DENY),
+        ("gen -> the app's own known-issues.json", write(gen, "docs/known-issues.json", root), ALLOW),
         ("gen -> the app's own rules.json", write(gen, "src/rules.json", root), ALLOW),
         # What the evaluator legitimately does.
         ("eval -> final verdict.json", write(ev, ".harness/final/01/verdict.json", root), ALLOW),

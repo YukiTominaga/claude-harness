@@ -30,6 +30,7 @@ A fresh agent reading complete files does not.
 ├── captures/            # final responses that handed back a file the agent could not write
 ├── sprints/
 │   └── 01/
+│       ├── known-issues.json # earlier issues nobody has shown fixed, handed to this sprint's contract
 │       ├── contract.md      # generator proposes, evaluator accepts
 │       ├── build-notes.md   # generator's notes: what is complete / partial + self-check
 │       ├── split.json       # team build only: the split plan the generator proposed
@@ -97,6 +98,7 @@ assessment asks whether the product `spec.md` described actually exists.
 | `*/codex-review.md` | the orchestrating command (via `scripts/codex_review.py`) | evaluator (read-only) |
 | `*/test-changes.json` | the orchestrating command (via `scripts/test_changes.py`) | evaluator (read-only), `validate_verdict.py` |
 | `*/rules-to-check.json` | the orchestrating command (via `scripts/rules.py match`) | evaluator (read-only), `validate_verdict.py` |
+| `sprints/NN/known-issues.json` | the orchestrating command (via `scripts/rules.py carry`) | generator and evaluator (both read-only), `validate_contract.py` |
 | `issues.jsonl`, `rules.json` | `scripts/rules.py` (`record`, and `add` after the human approves) | `/crystal-harness:rules`, `/crystal-harness:status` (via `rules.py issues`), `rules.py match` |
 | `*/diagnosis/<issue id>/` | **`harness-investigator` only**, in the diagnose workflow | generator (read-only) |
 | `*/qa.md`, `*/verdict.json`, `*/screenshots/` | **evaluator only** — or, in parallel evaluation, `scripts/merge_verdicts.py` run by the orchestrating command | generator (read-only) |
@@ -129,7 +131,8 @@ name rather than its agent type, so a second hook guarantees the name means what
 the guard takes it to mean: only a `harness-generator` listed in the active plan
 may be named `builder-<name>`, and a `harness-evaluator` may not be named at all.
 
-`codex-review.md` and `test-changes.json` are blocked for **both** of them. Each is
+`codex-review.md`, `test-changes.json`, `rules-to-check.json` and
+`known-issues.json` are blocked for **both** of them. The first two are
 evidence about the generator's diff, commissioned before the evaluator exists. A
 generator that can write one manufactures its own second opinion, or its own report
 on the tests it deleted; an evaluator that can write one edits the evidence it is
@@ -289,7 +292,9 @@ verdict `scripts/rules.py record` appends to `.harness/issues.jsonl`:
   cause;
 - one line for the round itself (`"kind": "round"`), with the verdict's `overall`
   and its issue counts. A round that raised nothing leaves only this line, and it
-  is what shows that the round cleared the issues of the one before it.
+  is what shows that the round cleared the issues of the one before it;
+- in a sprint, one line (`"kind": "closure"`) for each known issue the sprint's
+  contract took whose named criteria all pass in this verdict.
 
 **An issue id identifies a defect within one scope: the rounds of one sprint, or the
 rounds of the final assessment.** An evaluator reuses an id only for a defect that
@@ -304,12 +309,21 @@ none can go stale:
 | Status | Meaning |
 | --- | --- |
 | `open` | The issue is in the latest recorded round of its scope. |
-| `resolved` | It was blocking, and a later round of its scope does not have it. A re-check round re-verifies every earlier blocking issue by its repro, so its absence there is a finding. The round and commit are given. |
+| `resolved` | It was blocking, and a later round of its scope does not have it. A re-check round re-verifies every earlier blocking issue by its repro, so its absence there is a finding. The round and commit are given. Or: a later sprint took it, and the criteria that sprint named for it pass in that sprint's latest verdict. |
 | `unconfirmed` | It was non-blocking, and a later round does not have it. Nobody is asked to re-check a non-blocking issue, so its absence is not a fix. |
 
 A sprint's scope closes when the sprint does: a non-blocking issue in a sprint's
 last verdict stays `open` until something re-examines it, and the final assessment
 neither closes nor reopens a sprint's issues — it raises its own.
+
+What re-examines it is the next sprint's contract. Before each sprint is
+contracted, `rules.py carry` writes every issue that is not `resolved` and was not
+raised by that sprint to `sprints/NN/known-issues.json`. The contract must say of
+each whether the sprint takes it, naming the criteria that cover it, or leaves it;
+`validate_contract.py --known-issues` enforces that, and the `sprint-contract`
+skill has the format. An issue that is left is handed to the sprint after. There is
+no such point in `useSprints: false` mode, which has no contract: there the list
+`rules.py issues` prints is the record of what the run knew about and did not fix.
 
 Lines written before 0.17.0 have no round line beside them. They are still read —
 rounds are taken from the issues they raised — but a round that raised nothing left

@@ -26,7 +26,7 @@ Modeled on Anthropic's
 | **Tests that vouch for themselves** | The evaluator leans on the project's test suite, and the generator wrote it. A failing test deleted or skipped never shows up as a red suite. | A script reports what each round did to the tests before the evaluator runs. If the suite was weakened, no earlier pass may be carried on its strength, and the verdict validator enforces that. |
 | **A run with no ceiling** | Rounds keep going because each one looks like it might be the last. | Optional token and cost caps, checked from the ledger. When one is reached the loop stops and asks, and a hook refuses to start another harness agent until a human raises it. |
 | **The same defect, again** | Every evaluator starts a round knowing nothing about the rounds before it, so a kind of defect it missed once it can miss again. | An issue log that outlives the verdicts, and **project rules** drawn from it: concrete checks with a trigger readable from a diff, approved by a human, handed to the evaluator whenever a round's diff hits the trigger. The validator rejects a verdict that leaves one out. |
-| **Findings that vanish** | A round's verdict is overwritten by the next one, and a non-blocking issue nobody picked up is never mentioned again. After the run, nobody can say what was found or what became of it. | The issue log keeps every issue with the sprint or final assessment that raised it, and a line for every round. A script — not anyone's memory — says which issues are **open**, which a later round re-checked and found **resolved**, and which were simply not reported again. |
+| **Findings that vanish** | A round's verdict is overwritten by the next one, and a non-blocking issue nobody picked up is never mentioned again. After the run, nobody can say what was found or what became of it. | The issue log keeps every issue with the sprint or final assessment that raised it, and a line for every round. A script — not anyone's memory — says which issues are **open**, which a later round re-checked and found **resolved**, and which were simply not reported again. In sprint mode the next contract is handed every unresolved one and has to say whether it takes it or leaves it. |
 | **A fix that was a guess** | A blocking issue comes back after it was "fixed", and the next attempt is a smaller version of the last. | Optionally, a returning issue is **diagnosed** before anyone touches the code again: evidence, three competing hypotheses argued apart, a refutation of each, then the experiments that decide. |
 
 ## Install
@@ -144,6 +144,7 @@ agent's conversation.
 ├── artifacts/           # Playwright scratch output, browser mode only (gitignored)
 ├── captures/            # final responses that handed back a file the agent could not write
 ├── sprints/01/
+│   ├── known-issues.json # earlier issues nobody has shown fixed, handed to this sprint's contract
 │   ├── contract.md      # generator proposes, evaluator accepts
 │   ├── build-notes.md   # generator's notes: complete / partial / not attempted + self-check
 │   ├── codex-review.md  # independent review of the diff (when codex is installed)
@@ -266,9 +267,10 @@ things it blocks silently destroys the design:
   write one edits the evidence it is about to cite.
 - `harness-generator` writing anything under a round's `lenses/` — in parallel
   evaluation those files are the verdicts.
-- **Either of them** writing `rules.json`, `issues.jsonl` or a round's
-  `rules-to-check.json` — a generator that can edit the rules can delete the one
-  that would catch it.
+- **Either of them** writing `rules.json`, `issues.jsonl`, a round's
+  `rules-to-check.json` or a sprint's `known-issues.json` — a generator that can
+  edit the rules can delete the one that would catch it, and one that can edit the
+  list of known issues can drop the one it would rather not account for.
 - `harness-investigator` writing anywhere but a round's `diagnosis/` directory —
   it diagnoses, and a diagnosis made on a tree it altered is of a different tree.
 - Anyone but the generator writing its notes — `build-notes.md`, or the legacy
@@ -348,7 +350,7 @@ from `hooks/hooks.json` (python3 is assumed to be present).
     "diagnoseRecurringIssues": false, // true → diagnose a blocking issue that came back
     "parallelEvaluation": false,      // true → one evaluator per lens, merged by a script
     "reproduceBlockingIssues": true,  // parallel evaluation only: re-try each blocking issue
-    "maxSprints": 12,
+    "maxSprints": 50,
     "maxRevisionsPerSprint": 5,
     "maxAcceptanceCriteria": 20,      // cap per sprint contract, enforced by validate_contract.py
     "maxFinalQaRounds": 5,
@@ -612,6 +614,34 @@ issues that share a label. The log's readers name an issue with where it was rai
 A sprint's issues stay as the sprint left them: a non-blocking issue in its last
 verdict stays open until something re-examines it. That is the list of what the run
 knew about and did not fix.
+
+**In sprint mode, the next contract is what re-examines it.** A revision works
+blocking issues only, so without this a non-blocking issue is never looked at
+again. Before each sprint is contracted, `rules.py carry` writes every issue that
+is not resolved to `sprints/NN/known-issues.json`, and the contract has to say of
+each one — in a `## Known issues` section — whether the sprint takes it or leaves
+it:
+
+```markdown
+## Known issues
+- sprint-01/N-2 — taken: AC-7
+- sprint-01/N-3 — left: not in code this sprint opens
+```
+
+- **Which to take is the generator's call**, under the same criterion cap as
+  everything else: what sits in code the sprint is about to open anyway, and
+  anything a feature in scope depends on. Taking is not required; mentioning is.
+  `validate_contract.py --known-issues` rejects a contract that leaves an issue
+  out, names one it was not handed, or takes one without a criterion that exists.
+- **A taken issue is closed by the evaluator, not by the generator.** The contract
+  names the criteria that cover it; when all of them pass in the sprint's verdict,
+  `rules.py record` notes in the log that the sprint closed it, and
+  `rules.py issues` shows it as resolved, with the sprint and the criteria. If a
+  later round of that sprint fails the criterion, the issue is open again.
+- **A left issue is handed to the sprint after.**
+
+With `useSprints: false` there is no contract and so no such point: non-blocking
+issues are recorded and listed, and nothing in the run picks them up.
 
 ### Project rules
 
@@ -974,9 +1004,9 @@ crystal-harness/
 │   ├── merge_verdicts.py                # lens verdicts → one verdict.json + qa.md, or no verdict at all
 │   ├── team_build.py                    # split plan: validate, activate, per-builder commit, check, naming gate
 │   ├── returned_files.py                # a file an agent handed back: SubagentStop capture, place, notes-path
-│   ├── rules.py                         # issue log and what became of each issue, rule candidates, approved rules, which rules a diff triggers
+│   ├── rules.py                         # issue log, what became of each issue, the known issues a sprint is handed, rule candidates, approved rules, which rules a diff triggers
 │   ├── validate_verdict.py              # verdict.json schema + what a pass may mean per mode
-│   ├── validate_contract.py             # contract.md criterion cap, scope size, id integrity
+│   ├── validate_contract.py             # contract.md criterion cap, scope size, id integrity, every known issue taken or left
 │   ├── codex_review.py                  # find the codex plugin, review the diff, write codex-review.md
 │   ├── test_guard.py
 │   ├── test_validate_verdict.py
@@ -1015,7 +1045,7 @@ python3 crystal-harness/scripts/test_subagent_filenames.py
 
 No framework and no dependencies.
 
-**133 cases over the ownership guard**: the plugin-namespaced `agent_type` Claude
+**136 cases over the ownership guard**: the plugin-namespaced `agent_type` Claude
 Code actually sends, both denial policies, the `codex-review.md`
 and `test-changes.json` rows that deny both agents, the lens files, the cost ledger, a builder teammate held to its own paths and kept off tree-wide git commands, an investigator held to its findings, the project rules, the generator's notes under both `build-notes.md` and the legacy `report.md`, a builder's report under `reports/builder-<name>.md` only, the captures no agent may write, both escape routes (`..` traversal and a symlink
 planted inside `.harness/`), case-folding, the Bash path, every legitimate write,
@@ -1034,10 +1064,12 @@ review content — a failed, empty, unparseable or version-skewed response write
 nothing and exits 1 — and every non-zero outcome clears a leftover file from an
 earlier round before it can be read as this round's evidence.
 
-**15 cases over the contract validator**: the criterion cap at, over and under the
+**29 cases over the contract validator**: the criterion cap at, over and under the
 default and a configured value, missing or empty sections, duplicate ids, the 3–7
-scope range, fenced examples not being counted, and an amendment or revision note
-that references an id the contract does not have.
+scope range, fenced examples not being counted, an amendment or revision note
+that references an id the contract does not have, and the known issues a sprint
+was handed — one left unmentioned, one it was never handed, one taken by a
+criterion that does not exist, one left with no reason.
 
 **24 cases over the test-change report**: each way of thinning a suite (a deleted
 file, a removed case, a skip, an `.only`, an `xfail`, a re-pointed or removed test
@@ -1071,11 +1103,13 @@ the rule Claude Code applies to a subagent's `Write`; every mention of the legac
 `report.md` marked as legacy; the scripts agreeing on the names; and no prompt left
 telling an agent to route a refused write through Bash.
 
-**53 cases over the issue log and the project rules**: a round recorded twice not
+**68 cases over the issue log and the project rules**: a round recorded twice not
 doubling the log, the same id in two sprints being two issues, what counts as
 having come back, what the log may call resolved — a round that raised nothing
 clearing the one before it, a non-blocking issue never being called fixed, a log
-from before rounds had their own line — a rule with no trigger or a trigger that
+from before rounds had their own line — what the next sprint is handed, a taken
+issue closing only when every criterion named for it passes and reopening when one
+fails again, a rule with no trigger or a trigger that
 matches everything being refused, and the matcher — including a rule's own keyword
 in `.harness/rules.json` not triggering that rule the moment it is added.
 

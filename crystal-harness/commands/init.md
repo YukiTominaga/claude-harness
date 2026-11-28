@@ -82,7 +82,7 @@ The `harness` block, with these defaults, is part of what you show:
     "teamBuild": false,
     "maxBuilders": 3,
     "diagnoseRecurringIssues": false,
-    "maxSprints": 12,
+    "maxSprints": 50,
     "maxRevisionsPerSprint": 5,
     "maxAcceptanceCriteria": 20,
     "maxFinalQaRounds": 5,

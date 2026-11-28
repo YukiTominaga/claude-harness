@@ -103,7 +103,8 @@ not, under the sprint or the final assessment that raised it (`sprint-02/B-1`,
 `final/B-api-1` — the same id in two sprints is two issues), and says what the log
 can support about each: **open** (in the latest recorded round), **resolved** (it
 was blocking, and a later round that re-checked it no longer has it — with that
-round and commit), or **unconfirmed** (it was non-blocking and was not reported
+round and commit — or a later sprint took it and the criteria it named for it
+passed), or **unconfirmed** (it was non-blocking and was not reported
 again; nobody re-checks those, so this is not a fix). Pass every line on,
 including a closing note about rounds recorded by an older version.
 
