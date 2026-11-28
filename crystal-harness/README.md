@@ -350,7 +350,7 @@ from `hooks/hooks.json` (python3 is assumed to be present).
     "diagnoseRecurringIssues": false, // true → diagnose a blocking issue that came back
     "parallelEvaluation": false,      // true → one evaluator per lens, merged by a script
     "reproduceBlockingIssues": true,  // parallel evaluation only: re-try each blocking issue
-    "maxSprints": 12,
+    "maxSprints": 50,
     "maxRevisionsPerSprint": 5,
     "maxAcceptanceCriteria": 20,      // cap per sprint contract, enforced by validate_contract.py
     "maxFinalQaRounds": 5,

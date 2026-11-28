@@ -348,7 +348,7 @@ hook は少しだけ待つ必要もあります。Claude Code がエージェン
     "diagnoseRecurringIssues": false, // true → 戻ってきた blocking issue を診断する
     "parallelEvaluation": false,      // true → 観点ごとに evaluator を立て、スクリプトで統合する
     "reproduceBlockingIssues": true,  // 並列評価のときだけ: blocking issue を1件ずつ再現させる
-    "maxSprints": 12,
+    "maxSprints": 50,
     "maxRevisionsPerSprint": 5,
     "maxAcceptanceCriteria": 20,      // スプリント contract あたりの上限。validate_contract.py が強制
     "maxFinalQaRounds": 5,
