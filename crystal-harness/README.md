@@ -26,6 +26,7 @@ Modeled on Anthropic's
 | **Tests that vouch for themselves** | The evaluator leans on the project's test suite, and the generator wrote it. A failing test deleted or skipped never shows up as a red suite. | A script reports what each round did to the tests before the evaluator runs. If the suite was weakened, no earlier pass may be carried on its strength, and the verdict validator enforces that. |
 | **A run with no ceiling** | Rounds keep going because each one looks like it might be the last. | Optional token and cost caps, checked from the ledger. When one is reached the loop stops and asks, and a hook refuses to start another harness agent until a human raises it. |
 | **The same defect, again** | Every evaluator starts a round knowing nothing about the rounds before it, so a kind of defect it missed once it can miss again. | An issue log that outlives the verdicts, and **project rules** drawn from it: concrete checks with a trigger readable from a diff, approved by a human, handed to the evaluator whenever a round's diff hits the trigger. The validator rejects a verdict that leaves one out. |
+| **Findings that vanish** | A round's verdict is overwritten by the next one, and a non-blocking issue nobody picked up is never mentioned again. After the run, nobody can say what was found or what became of it. | The issue log keeps every issue with the sprint or final assessment that raised it, and a line for every round. A script — not anyone's memory — says which issues are **open**, which a later round re-checked and found **resolved**, and which were simply not reported again. |
 | **A fix that was a guess** | A blocking issue comes back after it was "fixed", and the next attempt is a smaller version of the last. | Optionally, a returning issue is **diagnosed** before anyone touches the code again: evidence, three competing hypotheses argued apart, a refutation of each, then the experiments that decide. |
 
 ## Install
@@ -116,7 +117,7 @@ the final assessment — and only stops when it needs a decision from you.
 At any point:
 
 ```
-/crystal-harness:status                # where is the run, and what has it cost
+/crystal-harness:status                # where is the run, what has it cost, what became of each issue
 /crystal-harness:qa [n|final]          # grade the current tree, standalone
 /crystal-harness:resume                # after a crash, /clear, or a new session
 /crystal-harness:rules                 # turn defects that came back into approved project rules
@@ -136,7 +137,7 @@ agent's conversation.
 ├── spec.md              # planner output: the product specification
 ├── state.json           # run state
 ├── ledger.jsonl         # cost ledger, appended by a hook from agent transcripts
-├── issues.jsonl         # every issue every validated verdict raised
+├── issues.jsonl         # every issue every validated verdict raised, and every round
 ├── rules.json           # project rules the human approved
 ├── handoff.md           # rolling context-reset handoff artifact
 ├── journal.md           # append-only human-readable log
@@ -567,6 +568,51 @@ alarm costs one fully verified round and a miss costs a pass nobody earned.
 
 Like the codex review, neither agent may write the file; the guard blocks both.
 
+### The issue log
+
+A round's `verdict.json` is overwritten by the next round of the same sprint, so a
+verdict is not where an issue's history lives. After every validated verdict —
+a clean pass included — `scripts/rules.py record` appends to
+`.harness/issues.jsonl`: one line per issue, blocking or not, with its repro,
+expected behaviour and cause, and one line for the round itself. The round line is
+what lets a round that raised nothing count as having cleared the one before it.
+
+`rules.py issues` reads the log and says what became of each issue.
+`/crystal-harness:status` prints it, and a run prints its first line when it ends:
+
+```
+4 issue(s) recorded: 1 open blocking, 1 open non-blocking, 1 unconfirmed, 1 resolved
+
+Open — in the latest recorded round of its sprint, or of the final assessment
+  sprint-02/B-1  blocking  rounds 1, 2; last at 461a708
+     Cards cannot be dragged between columns
+     cause: web/board.js:88 — drop handler reads the column id from the dragged card
+  ...
+Resolved — blocking, and gone when a later round re-checked it by its repro
+  sprint-01/B-1  blocking  round 1; gone in round 2 at d035079
+```
+
+Nothing stores a status; it is derived each time, so it cannot go stale — and it
+claims only what the log supports:
+
+- **open** — the issue is in the latest recorded round of its sprint, or of the
+  final assessment.
+- **resolved** — it was blocking, and a later round does not have it. A re-check
+  round re-verifies every earlier blocking issue by its repro, so its absence
+  there is a finding. The round and the commit are given.
+- **unconfirmed** — it was non-blocking, and a later round does not have it.
+  Nobody is asked to re-check a non-blocking issue, so its absence is not a fix.
+
+**An issue id belongs to one sprint, or to the final assessment.** An evaluator
+reuses an id only for a defect that survived from the round before it, and it never
+reads another sprint's verdict — so `B-1` in sprint 1 and `B-1` in sprint 2 are two
+issues that share a label. The log's readers name an issue with where it was raised
+(`sprint-02/B-1`, `final/B-api-1`) and never count one as the other coming back.
+
+A sprint's issues stay as the sprint left them: a non-blocking issue in its last
+verdict stays open until something re-examines it. That is the list of what the run
+knew about and did not fix.
+
 ### Project rules
 
 A context reset means every evaluator starts a round knowing nothing about earlier
@@ -574,10 +620,7 @@ ones. That is the point of it — and it means a kind of defect missed once can 
 missed again. Project rules are the memory that survives the reset, kept as data
 and applied by code.
 
-- After every validated verdict, `scripts/rules.py record` appends its issues to
-  `.harness/issues.jsonl`. A verdict file is overwritten by the next round; the log
-  is what remains.
-- `/crystal-harness:rules` reads the log for what has **come back** — an issue seen
+- `/crystal-harness:rules` reads the issue log for what has **come back** — an issue seen
   in two or more rounds, a source file two or more distinct issues were traced to —
   drafts a rule for each candidate worth one, and stores only those you approve.
   One occurrence is an anecdote; a rule written from an anecdote is how a
@@ -931,7 +974,7 @@ crystal-harness/
 │   ├── merge_verdicts.py                # lens verdicts → one verdict.json + qa.md, or no verdict at all
 │   ├── team_build.py                    # split plan: validate, activate, per-builder commit, check, naming gate
 │   ├── returned_files.py                # a file an agent handed back: SubagentStop capture, place, notes-path
-│   ├── rules.py                         # issue log, rule candidates, approved rules, which rules a diff triggers
+│   ├── rules.py                         # issue log and what became of each issue, rule candidates, approved rules, which rules a diff triggers
 │   ├── validate_verdict.py              # verdict.json schema + what a pass may mean per mode
 │   ├── validate_contract.py             # contract.md criterion cap, scope size, id integrity
 │   ├── codex_review.py                  # find the codex plugin, review the diff, write codex-review.md
@@ -1028,10 +1071,13 @@ the rule Claude Code applies to a subagent's `Write`; every mention of the legac
 `report.md` marked as legacy; the scripts agreeing on the names; and no prompt left
 telling an agent to route a refused write through Bash.
 
-**29 cases over the project rules**: a round recorded twice not doubling the log,
-what counts as having come back, a rule with no trigger or a trigger that matches
-everything being refused, and the matcher — including a rule's own keyword in
-`.harness/rules.json` not triggering that rule the moment it is added.
+**53 cases over the issue log and the project rules**: a round recorded twice not
+doubling the log, the same id in two sprints being two issues, what counts as
+having come back, what the log may call resolved — a round that raised nothing
+clearing the one before it, a non-blocking issue never being called fixed, a log
+from before rounds had their own line — a rule with no trigger or a trigger that
+matches everything being refused, and the matcher — including a rule's own keyword
+in `.harness/rules.json` not triggering that rule the moment it is added.
 
 **73 cases over the cost ledger**: usage summed across every request rather than
 the last, a final response that reaches the transcript after the hook has started

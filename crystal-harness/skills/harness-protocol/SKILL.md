@@ -22,7 +22,7 @@ A fresh agent reading complete files does not.
 ├── state.json           # machine-readable run state
 ├── ledger.jsonl         # cost ledger, appended by a hook — never by an agent
 ├── split.json           # the ACTIVE split plan, only while a team build is running
-├── issues.jsonl         # every issue every validated verdict raised, appended by a script
+├── issues.jsonl         # every issue every validated verdict raised, and every round, appended by a script
 ├── rules.json           # project rules the human approved, from defects that came back
 ├── handoff.md           # rolling context-reset handoff artifact
 ├── journal.md           # append-only log of decisions and events
@@ -97,7 +97,7 @@ assessment asks whether the product `spec.md` described actually exists.
 | `*/codex-review.md` | the orchestrating command (via `scripts/codex_review.py`) | evaluator (read-only) |
 | `*/test-changes.json` | the orchestrating command (via `scripts/test_changes.py`) | evaluator (read-only), `validate_verdict.py` |
 | `*/rules-to-check.json` | the orchestrating command (via `scripts/rules.py match`) | evaluator (read-only), `validate_verdict.py` |
-| `issues.jsonl`, `rules.json` | `scripts/rules.py` (`record`, and `add` after the human approves) | `/crystal-harness:rules`, `rules.py match` |
+| `issues.jsonl`, `rules.json` | `scripts/rules.py` (`record`, and `add` after the human approves) | `/crystal-harness:rules`, `/crystal-harness:status` (via `rules.py issues`), `rules.py match` |
 | `*/diagnosis/<issue id>/` | **`harness-investigator` only**, in the diagnose workflow | generator (read-only) |
 | `*/qa.md`, `*/verdict.json`, `*/screenshots/` | **evaluator only** — or, in parallel evaluation, `scripts/merge_verdicts.py` run by the orchestrating command | generator (read-only) |
 | `*/lenses/` | **evaluator only**, one lens or one reproduction per agent | `merge_verdicts.py`; generator never |
@@ -277,6 +277,43 @@ estimate around. The orchestrating session's own usage is not in the ledger.
 
 Owned by the evaluator. Schema, thresholds and the six dimensions are defined in the
 `qa-rubric` skill.
+
+## `issues.jsonl` — what outlives a verdict
+
+A round's `verdict.json` and `qa.md` are overwritten by the next round of the same
+sprint, so the verdict is not where an issue's history lives. After every validated
+verdict `scripts/rules.py record` appends to `.harness/issues.jsonl`:
+
+- one line per issue, blocking or not — its id, the phase, sprint, round and commit
+  it was raised in, its summary, repro, observed and expected behaviour, and its
+  cause;
+- one line for the round itself (`"kind": "round"`), with the verdict's `overall`
+  and its issue counts. A round that raised nothing leaves only this line, and it
+  is what shows that the round cleared the issues of the one before it.
+
+**An issue id identifies a defect within one scope: the rounds of one sprint, or the
+rounds of the final assessment.** An evaluator reuses an id only for a defect that
+survived from the round before it, and it never reads another sprint's verdict, so
+the same id in two sprints is two issues. Outside its own verdict an issue is named
+with its scope — `sprint-02/B-1`, `final/B-api-1` — and every reader of the log keys
+on both.
+
+`rules.py issues` derives what became of each issue; nothing stores a status, so
+none can go stale:
+
+| Status | Meaning |
+| --- | --- |
+| `open` | The issue is in the latest recorded round of its scope. |
+| `resolved` | It was blocking, and a later round of its scope does not have it. A re-check round re-verifies every earlier blocking issue by its repro, so its absence there is a finding. The round and commit are given. |
+| `unconfirmed` | It was non-blocking, and a later round does not have it. Nobody is asked to re-check a non-blocking issue, so its absence is not a fix. |
+
+A sprint's scope closes when the sprint does: a non-blocking issue in a sprint's
+last verdict stays `open` until something re-examines it, and the final assessment
+neither closes nor reopens a sprint's issues — it raises its own.
+
+Lines written before 0.17.0 have no round line beside them. They are still read —
+rounds are taken from the issues they raised — but a round that raised nothing left
+no trace then, and `rules.py issues` says so when it meets one.
 
 ## `handoff.md` — the load-bearing artifact
 

@@ -308,3 +308,19 @@ designed to need several steps. Claude Code 2.1.330, evaluator effort `high` thr
   crystal-harness/scripts/test_eval_fixtures.py` brings the suite back as it was.
 - If it comes back, keep it outside the plugin directory: anything under `crystal-harness/`
   ships.
+
+## 2026-11-28: an issue id is only unique inside one sprint (0.17.0)
+
+- Evaluators number issues `B-1`, `B-2`, … per verdict and reuse an id only for a defect
+  that survived from the round before. Nothing makes ids unique across sprints, and
+  `rules.py candidates` grouped the log by id alone — so sprint 1's `B-1` and sprint 2's
+  unrelated `B-1` came out as "B-1 appeared in 2 rounds", a rule candidate built from a
+  coincidence. Found by reading the code and calling `find_candidates` with two entries;
+  no run had tripped it, because sprint mode is off by default and final rounds share one
+  scope. Any reader of `issues.jsonl` keys on (phase, sprint, id).
+- A log of findings cannot show a fix unless the rounds that found nothing are in it too.
+  `record` wrote one line per issue, so a clean pass left no line at all and the round
+  that cleared an issue was invisible. It now writes a line per round.
+- "Not in the next verdict" means resolved only for a blocking issue: a re-check round is
+  told to re-verify those by their repro. Nobody re-checks a non-blocking issue, so the
+  same absence proves nothing — `rules.py issues` calls it `unconfirmed`, not resolved.

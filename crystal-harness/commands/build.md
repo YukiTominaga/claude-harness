@@ -262,11 +262,19 @@ round and in both evaluation modes:
   ```
 
   The next round overwrites that verdict; this appends its issues to
-  `.harness/issues.jsonl`, which is what `/crystal-harness:rules` later reads.
+  `.harness/issues.jsonl`, together with one line for the round itself, so that a
+  round which raised nothing is still on record as having cleared the one before
+  it. Run it for every validated verdict, a clean pass included.
+  `/crystal-harness:rules` and `rules.py issues` both read that log.
 
 You never write a rule, the list, or the log yourself. When the run ends — done or
-blocked — and `rules.py candidates` has something to show, say so in one line and
-point at `/crystal-harness:rules`; proposing rules is a separate, human-approved step.
+blocked — print the first line of `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rules.py"
+issues`: how many issues the run raised and how many of them are still open,
+unconfirmed or resolved. A run that ends with open or unconfirmed issues has not
+lost them, and the human should see that number without asking;
+`/crystal-harness:status` prints the list. And when `rules.py candidates` has
+something to show, say so in one line and point at `/crystal-harness:rules`;
+proposing rules is a separate, human-approved step.
 
 ## Diagnosing a recurring issue
 

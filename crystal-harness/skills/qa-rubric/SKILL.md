@@ -455,6 +455,10 @@ JSON Schema (draft 2020-12):
 
 Issue ids are stable across rounds. Reusing the id when the same defect survives a
 revision is what lets the loop notice no progress and escalate instead of grinding.
+An id belongs to the rounds you can see — this sprint's, or the final assessment's.
+You do not need to avoid an id an earlier sprint used: the issue log keeps each
+issue under the sprint or final assessment that raised it, so `B-1` here and `B-1`
+there are two issues, never one that came back.
 
 ## Headless mode
 

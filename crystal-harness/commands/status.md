@@ -1,5 +1,5 @@
 ---
-description: Print the current harness phase, sprint and final-round tables with score trends, the cost ledger, and open blocking issues.
+description: Print the current harness phase, sprint and final-round tables with score trends, the cost ledger, open blocking issues, and what became of every issue the run raised.
 allowed-tools: Read, Glob, Grep, Bash
 ---
 
@@ -88,6 +88,28 @@ say persistence was not independently confirmed.
 Then every issue in `blockingIssues`, in order, with id, summary, `cause`, and
 screenshot path. Flag any id whose `repeatedIssueFingerprints` count is ≥ 2 — one
 more recurrence stops the loop.
+
+## Issue history
+
+Run the plugin's reader and print its output verbatim — do not rebuild the list
+from `issues.jsonl` or from the verdicts yourself:
+
+```
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rules.py" issues
+```
+
+It lists every issue any validated verdict of this project raised, blocking or
+not, under the sprint or the final assessment that raised it (`sprint-02/B-1`,
+`final/B-api-1` — the same id in two sprints is two issues), and says what the log
+can support about each: **open** (in the latest recorded round), **resolved** (it
+was blocking, and a later round that re-checked it no longer has it — with that
+round and commit), or **unconfirmed** (it was non-blocking and was not reported
+again; nobody re-checks those, so this is not a fix). Pass every line on,
+including a closing note about rounds recorded by an older version.
+
+The section above shows what blocks the run now. This one is the record of what
+was found over the whole run, and it is where a non-blocking issue nobody picked
+up stays visible after the run is done.
 
 ## Next action
 

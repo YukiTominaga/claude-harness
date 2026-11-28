@@ -6,10 +6,14 @@ that is the point of a context reset — so a kind of defect it missed once it c
 miss again. This script is the memory that survives the reset, kept as data and
 applied by code:
 
-- `record` appends every issue of a validated verdict to `.harness/issues.jsonl`.
-  A verdict file is overwritten by the next round; this log is what remains.
-- `candidates` reads that log and lists what has come back: an issue id seen in
-  two or more rounds, or one source file blamed by two or more distinct issues.
+- `record` appends every issue of a validated verdict to `.harness/issues.jsonl`,
+  and one line for the round itself. A verdict file is overwritten by the next
+  round; this log is what remains — and a round that raised nothing still has to
+  leave a trace, or nobody can tell that it cleared what the round before it found.
+- `issues` reads that log and says what became of each issue: still open, gone
+  after a later round re-checked it, or simply not reported again.
+- `candidates` reads that log and lists what has come back: an issue seen in two
+  or more rounds, or one source file blamed by two or more distinct issues.
   These are candidates for a rule, nothing more. A human decides.
 - `add` validates a rule the human approved and appends it to
   `.harness/rules.json`. A rule has a trigger that can be read from a diff —
@@ -24,6 +28,7 @@ round is asked only about the rules its own diff touches.
 
 Usage:
     rules.py record .harness/final/02/verdict.json
+    rules.py issues [--json]
     rules.py candidates [--json]
     rules.py add --file proposed-rule.json
     rules.py list
@@ -66,6 +71,43 @@ def fail(message):
     return 1
 
 
+# ---------------------------------------------------------------- identity
+#
+# An issue id means something only inside the rounds one evaluator can see: the
+# rounds of one sprint, or the rounds of the final assessment. An evaluator reuses
+# an id for a defect that survived from the round before it, and it never reads
+# another sprint's verdict — so `B-1` in sprint 1 and `B-1` in sprint 2 are two
+# issues that happen to share a label. Everything below keys on scope *and* id.
+
+
+def round_key(entry):
+    return (entry.get("phase"), entry.get("sprint"), entry.get("round"))
+
+
+def scope_of(entry):
+    return (entry.get("phase"), entry.get("sprint") if entry.get("phase") == "sprint" else None)
+
+
+def scope_label(scope):
+    phase, sprint = scope
+    if phase == "sprint":
+        return f"sprint-{sprint:02d}" if type(sprint) is int else f"sprint-{sprint}"
+    return str(phase or "final")
+
+
+def issue_key(entry):
+    return (scope_of(entry), entry["id"])
+
+
+def issue_ref(entry):
+    """How an issue is named outside its own verdict: `sprint-02/B-1`, `final/B-api-1`."""
+    return f"{scope_label(scope_of(entry))}/{entry['id']}"
+
+
+def round_order(value):
+    return (0, value) if type(value) is int else (1, str(value))
+
+
 # ---------------------------------------------------------------- record
 
 
@@ -82,7 +124,7 @@ def cmd_record(args):
     except Exception:  # noqa: BLE001
         commit = None
 
-    key = (verdict.get("phase"), verdict.get("sprint"), verdict.get("round"))
+    key = round_key(verdict)
     path = os.path.join(project_dir, ISSUES)
     kept = []
     if os.path.isfile(path):
@@ -93,7 +135,7 @@ def cmd_record(args):
                 except ValueError:
                     continue
                 # Recording the same round twice replaces it rather than doubling it.
-                if (entry.get("phase"), entry.get("sprint"), entry.get("round")) != key:
+                if isinstance(entry, dict) and round_key(entry) != key:
                     kept.append(entry)
 
     added = []
@@ -114,22 +156,42 @@ def cmd_record(args):
                 "dimension": issue.get("dimension"),
                 "criterionId": issue.get("criterionId"),
                 "summary": issue.get("summary"),
+                # The next round overwrites the verdict these came from, so what a
+                # later reader needs to try the issue again has to be kept here.
+                "repro": issue.get("repro"),
+                "observed": issue.get("observed"),
+                "expected": issue.get("expected"),
                 "file": cause.get("file"),
+                "line": cause.get("line"),
                 "mechanism": cause.get("mechanism"),
             })
+    # The round itself, issues or none. Without it a round that raised nothing is
+    # invisible, and so is the fact that it cleared the round before it.
+    marker = {
+        "kind": "round",
+        "ts": now_iso(),
+        "phase": verdict.get("phase"),
+        "sprint": verdict.get("sprint"),
+        "round": verdict.get("round"),
+        "commit": commit,
+        "overall": verdict.get("overall"),
+        "blocking": sum(1 for e in added if e["blocking"]),
+        "nonBlocking": sum(1 for e in added if not e["blocking"]),
+    }
     with open(path, "w", encoding="utf-8") as f:
-        for entry in kept + added:
+        for entry in kept + [marker] + added:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     print(f"recorded {len(added)} issue(s) for {key[0]} sprint {key[1]} round {key[2]}")
     return 0
 
 
-# ---------------------------------------------------------------- candidates
+# ---------------------------------------------------------------- reading the log
 
 
-def load_issues(project_dir):
+def load_log(project_dir):
+    """The issue lines and the round lines of `.harness/issues.jsonl`."""
     path = os.path.join(project_dir, ISSUES)
-    entries = []
+    issues, rounds = [], []
     if os.path.isfile(path):
         with open(path, "r", encoding="utf-8") as f:
             for line in f:
@@ -137,41 +199,181 @@ def load_issues(project_dir):
                     entry = json.loads(line)
                 except ValueError:
                     continue
-                if isinstance(entry, dict) and isinstance(entry.get("id"), str):
-                    entries.append(entry)
-    return entries
+                if not isinstance(entry, dict):
+                    continue
+                if entry.get("kind") == "round":
+                    rounds.append(entry)
+                elif isinstance(entry.get("id"), str):
+                    issues.append(entry)
+    return issues, rounds
+
+
+def load_issues(project_dir):
+    return load_log(project_dir)[0]
+
+
+# ---------------------------------------------------------------- issues
+
+STATUS_ORDER = ("open", "unconfirmed", "resolved")
+
+
+def issue_history(issues, rounds):
+    """One record per issue, saying only what the log can support.
+
+    - `open`: the issue is in the latest recorded round of its scope.
+    - `resolved`: it was blocking, and a later round of its scope does not have it.
+      A re-check round re-verifies every earlier blocking issue by its repro and
+      reuses the id if it survives, so its absence there is a finding.
+    - `unconfirmed`: it was non-blocking, and a later round does not have it.
+      Nobody is asked to re-check a non-blocking issue, so its absence is not a fix.
+
+    Returns the records and the number of rounds known only from their issue lines:
+    a log written before round lines existed has no trace of a round that raised
+    nothing, so an issue such a round cleared still reads as open.
+    """
+    known = {}  # scope -> {round: commit}
+    marked = set()
+    for r in rounds:
+        known.setdefault(scope_of(r), {})[r.get("round")] = r.get("commit")
+        marked.add(round_key(r))
+    unmarked = set()
+    by_issue = {}
+    for e in issues:
+        if round_key(e) not in marked:
+            unmarked.add(round_key(e))
+            known.setdefault(scope_of(e), {}).setdefault(e.get("round"), e.get("commit"))
+        by_issue.setdefault(issue_key(e), []).append(e)
+
+    history = []
+    for (scope, issue_id), group in by_issue.items():
+        group.sort(key=lambda e: round_order(e.get("round")))
+        last = group[-1]
+        later = sorted((r for r in known[scope] if round_order(r) > round_order(last.get("round"))), key=round_order)
+        blocking = last.get("blocking") is True
+        status = "open" if not later else "resolved" if blocking else "unconfirmed"
+        history.append({
+            "ref": issue_ref(last),
+            "id": issue_id,
+            "phase": scope[0],
+            "sprint": scope[1],
+            "status": status,
+            "blocking": blocking,
+            "preExisting": any(e.get("preExisting") is True for e in group),
+            "rounds": sorted({e.get("round") for e in group}, key=round_order),
+            "firstCommit": group[0].get("commit"),
+            "lastCommit": last.get("commit"),
+            "goneInRound": later[0] if later else None,
+            "goneAtCommit": known[scope][later[0]] if later else None,
+            "dimension": last.get("dimension"),
+            "criterionId": last.get("criterionId"),
+            "summary": last.get("summary"),
+            "repro": last.get("repro"),
+            "observed": last.get("observed"),
+            "expected": last.get("expected"),
+            "file": last.get("file"),
+            "line": last.get("line"),
+            "mechanism": last.get("mechanism"),
+        })
+    history.sort(key=lambda h: (
+        STATUS_ORDER.index(h["status"]), not h["blocking"],
+        h["phase"] != "sprint", round_order(h["sprint"]), h["id"],
+    ))
+    return history, len(unmarked)
+
+
+def count_history(history):
+    return {
+        "total": len(history),
+        "openBlocking": sum(1 for h in history if h["status"] == "open" and h["blocking"]),
+        "openNonBlocking": sum(1 for h in history if h["status"] == "open" and not h["blocking"]),
+        "unconfirmed": sum(1 for h in history if h["status"] == "unconfirmed"),
+        "resolved": sum(1 for h in history if h["status"] == "resolved"),
+    }
+
+
+def short(commit):
+    return commit[:7] if isinstance(commit, str) and commit else "an unrecorded commit"
+
+
+def cmd_issues(args):
+    history, unmarked = issue_history(*load_log(os.path.abspath(args.project_dir)))
+    counts = count_history(history)
+    if args.json:
+        print(json.dumps({"counts": counts, "unmarkedRounds": unmarked, "issues": history}, indent=2, ensure_ascii=False))
+        return 0
+    if not history:
+        print(f"No issues recorded in {ISSUES}.")
+        return 0
+    # The first line stands on its own: it is what a run prints when it ends.
+    print(f"{counts['total']} issue(s) recorded: {counts['openBlocking']} open blocking, "
+          f"{counts['openNonBlocking']} open non-blocking, {counts['unconfirmed']} unconfirmed, "
+          f"{counts['resolved']} resolved")
+    headings = {
+        "open": "Open — in the latest recorded round of its sprint, or of the final assessment",
+        "unconfirmed": "Unconfirmed — non-blocking and not reported again. Nobody re-checks a "
+                       "non-blocking issue, so this is not a fix",
+        "resolved": "Resolved — blocking, and gone when a later round re-checked it by its repro",
+    }
+    for status in STATUS_ORDER:
+        group = [h for h in history if h["status"] == status]
+        if not group:
+            continue
+        print(f"\n{headings[status]}")
+        for h in group:
+            rounds = ", ".join(str(r) for r in h["rounds"])
+            seen = f"round{'s' if len(h['rounds']) > 1 else ''} {rounds}"
+            if status == "open":
+                fate = f"last at {short(h['lastCommit'])}"
+            elif status == "resolved":
+                fate = f"gone in round {h['goneInRound']} at {short(h['goneAtCommit'])}"
+            else:
+                fate = f"not in round {h['goneInRound']}"
+            kind = "blocking" if h["blocking"] else "non-blocking"
+            print(f"  {h['ref']}  {kind}{', pre-existing' if h['preExisting'] else ''}  {seen}; {fate}")
+            print(f"     {h['summary']}")
+            where = h["file"] or "not located"
+            if h["file"] and h["line"] is not None:
+                where += f":{h['line']}"
+            print(f"     cause: {where} — {h['mechanism']}")
+    if unmarked:
+        print(f"\nNote: {unmarked} round(s) were recorded before the log kept a line per round "
+              "(crystal-harness < 0.17.0). A later round that raised nothing left no trace then, "
+              "so an issue it cleared can still read as open.")
+    return 0
+
+
+# ---------------------------------------------------------------- candidates
 
 
 def find_candidates(entries):
-    def round_key(e):
-        return (e.get("phase"), e.get("sprint"), e.get("round"))
-
-    by_id, by_file = {}, {}
+    by_issue, by_file = {}, {}
     for e in entries:
-        by_id.setdefault(e["id"], []).append(e)
+        by_issue.setdefault(issue_key(e), []).append(e)
         if isinstance(e.get("file"), str) and e["file"]:
             by_file.setdefault(e["file"], []).append(e)
 
     candidates = []
-    for issue_id, group in by_id.items():
-        rounds = sorted({round_key(e) for e in group}, key=str)
+    for group in by_issue.values():
+        # Rounds of the issue's own sprint (or of the final assessment): the same
+        # id in another sprint is another issue, not this one coming back.
+        rounds = {e.get("round") for e in group}
         if len(rounds) >= 2:
             last = group[-1]
             candidates.append({
                 "kind": "recurring-issue",
-                "reason": f"{issue_id} appeared in {len(rounds)} rounds",
-                "issues": [issue_id],
+                "reason": f"{issue_ref(last)} appeared in {len(rounds)} rounds",
+                "issues": [issue_ref(last)],
                 "files": sorted({e["file"] for e in group if e.get("file")}),
                 "summary": last.get("summary"),
                 "mechanism": last.get("mechanism"),
             })
     for file, group in by_file.items():
-        ids = sorted({e["id"] for e in group})
-        if len(ids) >= 2:
+        refs = sorted({issue_ref(e) for e in group})
+        if len(refs) >= 2:
             candidates.append({
                 "kind": "repeat-offender-file",
-                "reason": f"{len(ids)} distinct issues were traced to {file}",
-                "issues": ids,
+                "reason": f"{len(refs)} distinct issues were traced to {file}",
+                "issues": refs,
                 "files": [file],
                 "summary": "; ".join(sorted({str(e.get("summary")) for e in group}))[:600],
                 "mechanism": "; ".join(sorted({str(e.get("mechanism")) for e in group}))[:600],
@@ -359,6 +561,9 @@ def main():
     p = sub.add_parser("record")
     p.add_argument("verdict")
     p.add_argument("--project-dir", default=os.getcwd())
+    p = sub.add_parser("issues")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--project-dir", default=os.getcwd())
     p = sub.add_parser("candidates")
     p.add_argument("--json", action="store_true")
     p.add_argument("--project-dir", default=os.getcwd())
@@ -372,7 +577,7 @@ def main():
     p.add_argument("--out", default=None)
     p.add_argument("--project-dir", default=os.getcwd())
     args = parser.parse_args()
-    commands = {"record": cmd_record, "candidates": cmd_candidates, "add": cmd_add, "list": cmd_list, "match": cmd_match}
+    commands = {"record": cmd_record, "issues": cmd_issues, "candidates": cmd_candidates, "add": cmd_add, "list": cmd_list, "match": cmd_match}
     return commands[args.command](args)
 
 
