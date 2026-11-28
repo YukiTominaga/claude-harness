@@ -1,0 +1,3 @@
+# Python bytecode — created whenever a script under crystal-harness/scripts/ is run or imported
+__pycache__/
+*.py[cod]
