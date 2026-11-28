@@ -30,7 +30,7 @@ Anthropic の
 | **テストが自分で自分を保証する** | evaluator はプロジェクトのテストスイートを頼りにするが、それを書いたのは generator。落ちるテストを消したり skip したりしても、スイートは赤くならない。 | evaluator が動く前に、そのラウンドがテストに何をしたかをスクリプトが報告する。スイートが弱められていたら、以前の pass をスイートを根拠に持ち越すことはできず、verdict の validator がそれを強制する。 |
 | **上限のない run** | 「次で終わりそうだ」と見えるたびにラウンドが続く。 | 台帳をもとに確認する、任意のトークン上限とコスト上限。達したらループが止まって人間に聞き、人間が上限を上げるまで hook がハーネスのエージェントの起動を拒否する。 |
 | **同じ欠陥がまた出る** | evaluator は毎ラウンド、それまでのラウンドを何も知らない状態で始まる。一度見逃した種類の欠陥は、また見逃しうる。 | verdict より長く残る issue の記録と、そこから作る**プロジェクトルール**。ルールは、diff から読めるトリガーの付いた具体的な確認で、人間が承認したものだけが有効になる。ラウンドの diff がトリガーに当たると evaluator に渡され、verdict が1つでも漏らすと validator が却下する。 |
-| **見つけた課題が消える** | ラウンドの verdict は次のラウンドで上書きされ、誰も拾わなかった non-blocking issue は二度と話題に上らない。run が終わると、何が見つかり、それがどうなったかを誰も答えられない。 | issue の記録が、すべての issue を「どのスプリント(または final assessment)で挙がったか」とともに残し、ラウンドごとにも1行を残す。どの issue が**未解決**で、どれが後のラウンドの再確認で**解決済み**になり、どれが単に再報告されなかっただけなのかは、誰かの記憶ではなくスクリプトが答える。 |
+| **見つけた課題が消える** | ラウンドの verdict は次のラウンドで上書きされ、誰も拾わなかった non-blocking issue は二度と話題に上らない。run が終わると、何が見つかり、それがどうなったかを誰も答えられない。 | issue の記録が、すべての issue を「どのスプリント(または final assessment)で挙がったか」とともに残し、ラウンドごとにも1行を残す。どの issue が**未解決**で、どれが後のラウンドの再確認で**解決済み**になり、どれが単に再報告されなかっただけなのかは、誰かの記憶ではなくスクリプトが答える。スプリントモードでは、未解決の issue がすべて次の contract に渡され、contract は1件ずつ「引き受ける」か「見送る」かを書かなければならない。 |
 | **当て推量の修正** | 「直した」はずの blocking issue が戻ってきて、次の試みは前回の小型版になる。 | 任意で、戻ってきた issue を、コードに触る前に**診断**する。証拠の収集、互いを見ずに立てる3つの競合仮説、それぞれへの反証、決着をつける実験の順に進む。 |
 
 ## インストール
@@ -146,6 +146,7 @@ builder の報告も `reports/<name>.md` から `reports/builder-<name>.md` に�
 ├── artifacts/           # Playwright の作業出力。browser モードのみ(gitignore 対象)
 ├── captures/            # 書けなかったファイルを差し戻したエージェントの最終応答
 ├── sprints/01/
+│   ├── known-issues.json # 以前に見つかり、解決が確認されていない issue。このスプリントの contract に渡される
 │   ├── contract.md      # generator が提案し、evaluator が受諾する
 │   ├── build-notes.md   # generator の完了報告(完了 / 部分的 / 未着手) + セルフチェック
 │   ├── codex-review.md  # diff の独立レビュー(codex が入っている場合)
@@ -269,8 +270,9 @@ hook は少しだけ待つ必要もあります。Claude Code がエージェン
   evaluator が書けるなら、自分がこれから引用する証拠を編集できてしまう。
 - `harness-generator` がラウンドの `lenses/` の下に何かを書くこと。並列評価では、そこにある
   ファイルが verdict そのものだから。
-- **どちらか一方でも** `rules.json`、`issues.jsonl`、ラウンドの `rules-to-check.json` を書くこと。
-  ルールを編集できる generator は、自分を捕まえるはずのルールを消せてしまう。
+- **どちらか一方でも** `rules.json`、`issues.jsonl`、ラウンドの `rules-to-check.json`、スプリントの
+  `known-issues.json` を書くこと。ルールを編集できる generator は、自分を捕まえるはずのルールを
+  消せてしまう。既知の issue の一覧を編集できれば、扱いたくない issue を一覧から落とせてしまう。
 - generator 以外が generator の報告(`build-notes.md`、または古い run の旧名 `report.md`。どちらも
   同じ扱い)を書くこと、および builder が自分の `reports/builder-<name>.md` 以外の報告を書くこと。
   報告は generator の証言で、evaluator は読むだけで書き換えない。
@@ -625,6 +627,33 @@ id を使い回すのは、直前のラウンドから残った欠陥に対し�
 non-blocking issue は、何かが見直すまで open のままです。これが「run が知っていたのに直さなかった
 こと」の一覧になります。
 
+**スプリントモードでは、次の contract がそれを見直します。** 修正ラウンドは blocking issue だけを
+扱うので、この仕組みがなければ non-blocking issue は二度と見られません。各スプリントの contract を
+書く前に、`rules.py carry` が resolved でない issue をすべて `sprints/NN/known-issues.json` に
+書き出します。contract は `## Known issues` の節で、その1件ずつについて、このスプリントで
+引き受けるか見送るかを書かなければなりません。
+
+```markdown
+## Known issues
+- sprint-01/N-2 — taken: AC-7
+- sprint-01/N-3 — left: not in code this sprint opens
+```
+
+- **どれを引き受けるかは generator が決める。** 受け入れ基準の上限はほかと共通です。目安は、
+  このスプリントでどのみち開くコードにある issue と、スコープ内の機能が依存している issue。
+  引き受けることは必須ではなく、言及することが必須です。issue を書き漏らした contract、
+  渡されていない issue を挙げた contract、存在しない基準で引き受けた contract は、
+  `validate_contract.py --known-issues` が却下する。
+- **引き受けた issue を閉じるのは generator ではなく evaluator。** contract が、その issue を
+  カバーする基準を名指しする。スプリントの verdict でそれらがすべて pass になると、
+  `rules.py record` が「このスプリントが閉じた」と記録に残し、`rules.py issues` はスプリントと
+  基準つきで resolved と表示する。同じスプリントの後のラウンドでその基準が fail すれば、
+  issue は open に戻る。
+- **見送った issue は、次のスプリントに渡される。**
+
+`useSprints: false` には contract がないので、この見直しの場もありません。non-blocking issue は
+記録され一覧に出ますが、run の中で拾われることはありません。
+
 ### プロジェクトルール
 
 コンテキストリセットとは、evaluator が毎ラウンド、以前のラウンドを何も知らない状態で始まるという
@@ -974,9 +1003,9 @@ crystal-harness/
 │   ├── merge_verdicts.py                # 観点ごとの verdict → 1つの verdict.json + qa.md。無理なら何も出さない
 │   ├── team_build.py                    # 分担表: 検査、有効化、builder ごとのコミット、後始末の検査、名前のゲート
 │   ├── returned_files.py                # 差し戻されたファイル: SubagentStop での保存、place、notes-path
-│   ├── rules.py                         # issue の記録と各 issue のその後、ルールの候補、承認済みルール、diff が当たるルールの判定
+│   ├── rules.py                         # issue の記録、各 issue のその後、スプリントに渡す既知の issue、ルールの候補、承認済みルール、diff が当たるルールの判定
 │   ├── validate_verdict.py              # verdict.json のスキーマ + モードごとに pass が意味してよいこと
-│   ├── validate_contract.py             # contract.md の基準数の上限、スコープの大きさ、ID の整合性
+│   ├── validate_contract.py             # contract.md の基準数の上限、スコープの大きさ、ID の整合性、既知の issue の扱いの明記
 │   ├── codex_review.py                  # codex プラグインを探し、diff をレビューし、codex-review.md を書く
 │   ├── test_guard.py
 │   ├── test_validate_verdict.py
@@ -1015,7 +1044,7 @@ python3 crystal-harness/scripts/test_subagent_filenames.py
 
 フレームワークも依存ライブラリも不要です。
 
-**担当範囲の guard に 133 ケース**: Claude Code が実際に送ってくる名前空間付きの `agent_type`、
+**担当範囲の guard に 136 ケース**: Claude Code が実際に送ってくる名前空間付きの `agent_type`、
 2つの拒否ポリシー、両エージェントを拒否する `codex-review.md` と `test-changes.json` の行、
 観点ごとのファイル、コスト台帳、自分の担当パスに留められ作業ツリー全体に効く git コマンドを
 禁じられた builder、自分の調査結果だけを書ける調査役、プロジェクトルール、
@@ -1035,9 +1064,10 @@ exit code の約束事を両方向から確認する。
   あるときだけ。失敗・空・解析不能・バージョン不一致の応答は何も書かずに exit 1 する。
 - 0 以外で終わった場合は、前のラウンドの残りファイルが今回のラウンドの証拠として読まれる前に必ず消す。
 
-**contract の validator に 15 ケース**: デフォルト値と設定値それぞれについて、基準数の上限ちょうど・
+**contract の validator に 29 ケース**: デフォルト値と設定値それぞれについて、基準数の上限ちょうど・
 超過・未満、セクションの欠落や空、ID の重複、スコープ 3〜7 の範囲、コードフェンス内の例を数えないこと、
-contract に存在しない ID を参照する amendment や修正メモ。
+contract に存在しない ID を参照する amendment や修正メモ。そして、スプリントに渡された既知の issue の
+扱い(書き漏らし、渡されていない issue、存在しない基準での引き受け、理由のない見送り)。
 
 **テスト変更レポートに 24 ケース**: スイートを薄くする方法のそれぞれ(ファイルの削除、ケースの削除、
 skip、`.only`、`xfail`、テストコマンドの差し替えや削除、テストのツリー外へのリネーム)と、警告を
@@ -1065,10 +1095,12 @@ skip、`.only`、`xfail`、テストコマンドの差し替えや削除、テ�
 いること、スクリプト間で名前が一致していること、拒否された書き込みを Bash で回り込めと指示する
 プロンプトが残っていないことも確かめる。
 
-**issue の記録とプロジェクトルールに 53 ケース**: 同じラウンドを2回記録しても記録が倍にならないこと、
+**issue の記録とプロジェクトルールに 68 ケース**: 同じラウンドを2回記録しても記録が倍にならないこと、
 2つのスプリントの同じ id を別の issue として扱うこと、何をもって「戻ってきた」とするか、記録が何を
 「解決済み」と呼んでよいか(issue を挙げなかったラウンドが前のラウンドの issue を解消すること、
 non-blocking issue を修正済みと呼ばないこと、ラウンドの行がなかった頃の記録の読み方)、
+次のスプリントに何を渡すか、引き受けた issue は名指しされた基準がすべて pass したときだけ閉じ、
+再び fail すれば開き直ること、
 トリガーのないルールや何にでも当たるトリガーの拒否、そして判定の処理。
 `.harness/rules.json` に書かれたルール自身のキーワードが、追加した瞬間にそのルールを発火させない
 ことも含む。

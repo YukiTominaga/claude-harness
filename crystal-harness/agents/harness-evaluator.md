@@ -109,7 +109,9 @@ Read `.harness/sprints/NN/contract.md` and `.harness/spec.md`. Apply the
 `sprint-contract` skill's five review questions: is every criterion testable, does
 the sprint advance the spec, do the criteria cover depth rather than presence, is
 anything pinned that should have been left to the generator, and can criteria merge
-within the cap.
+within the cap. If the contract has a `## Known issues` section, apply the skill's
+"Known issues" check to the lines marked `taken`, reading each issue's repro in the
+`known-issues.json` your prompt names.
 
 Append an `## Evaluator review — round n` block with a decision of `accepted`,
 `accepted-with-amendments` or `changes-requested`. Tag every item `[blocking]` or

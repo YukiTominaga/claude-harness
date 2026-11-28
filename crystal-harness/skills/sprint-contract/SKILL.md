@@ -81,6 +81,13 @@ app and must not have to guess.>
 this contract leaves out are still graded by the final assessment's SPEC-n
 criteria; the contract only has to define done for this sprint.>
 
+## Known issues
+<Only when the sprint was handed a known-issues.json with issues in it. One line
+per issue, every one of them, by its `ref`:>
+
+- sprint-01/N-2 — taken: AC-7
+- sprint-01/N-3 — left: <one line: why not in this sprint>
+
 ---
 
 ## Evaluator review — round <n>
@@ -156,6 +163,41 @@ missing field / unknown id → 4xx and no row changes).
   big: defer a scope item.
 - Criterion ids are stable. When a criterion is reworded in review, keep the id.
   Verdicts across rounds are matched by id.
+
+## Known issues
+
+Before a sprint is contracted, a script writes `known-issues.json` into the sprint
+directory: every issue an earlier sprint raised that nobody has shown fixed. Most
+are non-blocking — a revision works blocking issues only, so nothing else was ever
+going to look at them again. The contract is where they are looked at.
+
+Every issue in the file gets one line in `## Known issues`, and
+`validate_contract.py --known-issues` rejects a contract that leaves one out, names
+one it was not handed, or takes one without naming a criterion that exists.
+
+- **`taken: AC-n`** — this sprint fixes it, and the named criterion (or criteria)
+  would fail while the defect is still there. Write that criterion from the issue's
+  repro and expected behaviour: the same starting state, the same action, the
+  expected result as the `then` clause. Fold it into a criterion the sprint already
+  needs wherever one covers the same action — a taken issue costs a criterion only
+  when nothing else exercises that path. When every named criterion passes in the
+  sprint's verdict, the issue log records that this sprint closed it.
+- **`left: <reason>`** — not in this sprint. It will be handed to the next one.
+  A reason is one line about this sprint ("not in code this sprint opens",
+  "needs the export feature, sprint 4"), not a judgement that the issue does not
+  matter.
+
+Which to take is the generator's decision, under the same cap as everything else.
+Take what sits in code the sprint is about to open anyway — that is when a fix is
+cheapest — and a blocking issue that a feature in scope depends on. Do not take so
+many that a scope item from `spec.md` has to move out to make room: the sprint
+exists to advance the spec.
+
+**Reviewing them (evaluator).** For each `taken` line, read that issue's repro in
+`known-issues.json` and ask whether the named criterion would fail with the defect
+still present. If it would pass anyway, write the replacement wording as an
+`[amendment]` under the criterion's id. Do not review `left` lines: what a sprint
+leaves is not yours to reopen, and the next sprint is handed it again.
 
 ## Reviewing a contract (evaluator)
 

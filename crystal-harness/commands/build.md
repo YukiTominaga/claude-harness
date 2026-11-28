@@ -498,20 +498,38 @@ ordering is **not** the end of the run.
 ### 1. Contract
 
 Set `phase: "contracting"`, `currentSprint` to this sprint and `currentRound: null`.
-Spawn a **fresh `harness-generator`** with the sprint
-index and the paths to `config.json`, `spec.md`, and the previous sprint's
-`verdict.json` (its non-blocking issues are the ones a new sprint may pick up;
-older verdicts are already summarised in `state.json`). It writes
+
+First write down what earlier sprints found and nobody has shown fixed:
+
+```
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rules.py" carry --sprint <this sprint> \
+  --out .harness/sprints/NN/known-issues.json
+```
+
+It lists every issue from the log that is still open or unconfirmed — mostly
+non-blocking issues, which no revision is ever asked to fix — and is an empty list
+for a first sprint. Without it those issues are never mentioned again. You do not
+edit the file or summarise it to anyone. If the script exits non-zero, say one line
+and contract without the list, leaving `--known-issues` off below.
+
+Spawn a **fresh `harness-generator`** with the sprint index and the paths to
+`config.json`, `spec.md` and `known-issues.json`. That file is the generator's view
+of earlier findings — every earlier sprint's, not only the last one's, and without
+what has since been fixed — so do not hand it earlier verdicts as well. It writes
 `.harness/sprints/NN/contract.md`.
 
 Check the contract's shape before anyone reviews it:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/validate_contract.py" .harness/sprints/NN/contract.md
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/validate_contract.py" .harness/sprints/NN/contract.md \
+  --known-issues .harness/sprints/NN/known-issues.json
 ```
 
 It enforces the criterion cap (`harness.maxAcceptanceCriteria`, default 20), 3–7
-scope items and unique ids. If it prints violations, send the contract back once to
+scope items and unique ids, and that `## Known issues` says of every issue in the
+list whether the sprint takes it (naming the criteria that cover it) or leaves it
+(with a reason). Which ones to take is the generator's call; leaving one
+unmentioned is not. If it prints violations, send the contract back once to
 a fresh generator in the contract-revision phase with that exact list and the
 instruction to move trailing scope items to "Out of scope" rather than compress
 criteria. If the second attempt still fails, escalate. Never spend an evaluator on
@@ -519,8 +537,8 @@ a contract that fails this check.
 
 ### 2. Contract review
 
-Spawn a **fresh `harness-evaluator`** with the contract and the spec. It appends its
-review block.
+Spawn a **fresh `harness-evaluator`** with the contract, the spec and
+`known-issues.json`. It appends its review block.
 
 - `accepted` → continue.
 - `accepted-with-amendments` → continue. The amendments in the review block are
@@ -534,9 +552,14 @@ review block.
   rounds.** If round 2 still requests changes, escalate: print both drafts and the
   outstanding disagreement, log it, set `phase: "blocked"`, and stop.
 
-Run `validate_contract.py` again after every review round too — an amendment must
-not take the contract past the cap. Journal the decision and reason each round, and
-set the sprint's `contractRounds`.
+Run `validate_contract.py` again after every review round too, with the same
+`--known-issues` — an amendment must not take the contract past the cap, and a
+revision must not drop a known issue. Journal the decision and reason each round,
+and set the sprint's `contractRounds`.
+
+Nothing more is needed to close a known issue the sprint took: `rules.py record`
+reads the contract beside each verdict, and when every criterion named for a taken
+issue passes, it notes in the log that this sprint closed it.
 
 ### 3. Implement
 

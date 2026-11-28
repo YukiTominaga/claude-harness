@@ -48,13 +48,25 @@ scope" for the next sprint — do not make criteria vaguer to fit. Sprint 1 must
 produce something a person can actually open and use, not scaffolding — a run
 whose first verdict grades an empty shell learns nothing.
 
+**Known issues.** If your prompt gives you `.harness/sprints/NN/known-issues.json`
+and its `issues` list is not empty, those are defects earlier sprints found that
+nobody has shown fixed — each with its repro, expected behaviour and cause. Read
+them before you fix the scope, and give the contract a `## Known issues` section
+that says of every one, by its `ref`, whether this sprint takes it or leaves it;
+the `sprint-contract` skill has the format, and a script rejects a contract that
+leaves one unmentioned. Take the ones that sit in code this sprint is about to open
+anyway, and any blocking one a later feature depends on; fold each into a criterion
+that would fail while the defect is there. Leave the rest with a one-line reason.
+You may not edit `known-issues.json`.
+
 Write `.harness/sprints/NN/contract.md` and hand it to the caller for evaluator
 review. Do not start implementing before the contract is accepted.
 
 ## Phase: contract revision
 
 Read only `.harness/sprints/NN/contract.md` and its review block — plus
-`.harness/spec.md` when a `[blocking]` item is about spec coverage. Follow the
+`.harness/spec.md` when a `[blocking]` item is about spec coverage. Leave
+`## Known issues` as it is unless a review item names it. Follow the
 `sprint-contract` skill's "Revising a contract": edit what the `[blocking]` items
 name, apply the `[amendment]` items verbatim, leave everything else as written, and
 append `## Revision n changes` listing each changed id in one line. Use `Edit`, not

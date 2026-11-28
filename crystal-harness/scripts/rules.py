@@ -12,6 +12,11 @@ applied by code:
   leave a trace, or nobody can tell that it cleared what the round before it found.
 - `issues` reads that log and says what became of each issue: still open, gone
   after a later round re-checked it, or simply not reported again.
+- `carry` writes the issues nobody has shown fixed to
+  `<sprint dir>/known-issues.json` before a sprint's contract is drafted.
+  `validate_contract.py --known-issues` then requires the contract to say of each
+  whether the sprint takes it or leaves it, and when a taken issue's criteria
+  pass, `record` notes in the log that the sprint closed it.
 - `candidates` reads that log and lists what has come back: an issue seen in two
   or more rounds, or one source file blamed by two or more distinct issues.
   These are candidates for a rule, nothing more. A human decides.
@@ -29,6 +34,7 @@ round is asked only about the rules its own diff touches.
 Usage:
     rules.py record .harness/final/02/verdict.json
     rules.py issues [--json]
+    rules.py carry --sprint 3 --out .harness/sprints/03/known-issues.json
     rules.py candidates [--json]
     rules.py add --file proposed-rule.json
     rules.py list
@@ -43,6 +49,8 @@ import os
 import re
 import subprocess
 import sys
+
+import validate_contract
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 ISSUES = os.path.join(".harness", "issues.jsonl")
@@ -178,20 +186,56 @@ def cmd_record(args):
         "blocking": sum(1 for e in added if e["blocking"]),
         "nonBlocking": sum(1 for e in added if not e["blocking"]),
     }
+    closed = closures_for(verdict, args.verdict, kept, commit)
     with open(path, "w", encoding="utf-8") as f:
-        for entry in kept + [marker] + added:
+        for entry in kept + [marker] + added + closed:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    for entry in closed:
+        print(f"{entry['ref']} closed by {', '.join(entry['criteria'])}")
     print(f"recorded {len(added)} issue(s) for {key[0]} sprint {key[1]} round {key[2]}")
     return 0
+
+
+def closures_for(verdict, verdict_path, earlier, commit):
+    """Known issues this sprint's contract took, whose criteria all pass in this verdict.
+
+    A sprint is handed the issues nobody has shown fixed and its contract says
+    which it takes, naming the criteria that cover each. A taken issue is closed
+    by the verdict in which every one of those criteria passes — which is the
+    evaluator's finding, not the generator's claim.
+    """
+    if verdict.get("phase") != "sprint":
+        return []
+    contract = os.path.join(os.path.dirname(os.path.abspath(verdict_path)), "contract.md")
+    try:
+        with open(contract, "r", encoding="utf-8") as f:
+            taken = validate_contract.taken_issues(f.read())
+    except OSError:
+        return []
+    here = scope_of(verdict)
+    # Only issues the log knows, raised somewhere other than this sprint.
+    refs = {issue_ref(e) for e in earlier if isinstance(e.get("id"), str) and e.get("kind") is None and scope_of(e) != here}
+    results = {c.get("id"): c.get("result") for c in verdict.get("criteria") or [] if isinstance(c, dict)}
+    return [{
+        "kind": "closure",
+        "ts": now_iso(),
+        "phase": verdict.get("phase"),
+        "sprint": verdict.get("sprint"),
+        "round": verdict.get("round"),
+        "commit": commit,
+        "ref": ref,
+        "criteria": criteria,
+    } for ref, criteria in taken.items()
+        if ref in refs and criteria and all(results.get(c) == "pass" for c in criteria)]
 
 
 # ---------------------------------------------------------------- reading the log
 
 
 def load_log(project_dir):
-    """The issue lines and the round lines of `.harness/issues.jsonl`."""
+    """The issue lines, the round lines and the closure lines of `.harness/issues.jsonl`."""
     path = os.path.join(project_dir, ISSUES)
-    issues, rounds = [], []
+    issues, rounds, closures = [], [], []
     if os.path.isfile(path):
         with open(path, "r", encoding="utf-8") as f:
             for line in f:
@@ -203,9 +247,11 @@ def load_log(project_dir):
                     continue
                 if entry.get("kind") == "round":
                     rounds.append(entry)
+                elif entry.get("kind") == "closure":
+                    closures.append(entry)
                 elif isinstance(entry.get("id"), str):
                     issues.append(entry)
-    return issues, rounds
+    return issues, rounds, closures
 
 
 def load_issues(project_dir):
@@ -217,13 +263,15 @@ def load_issues(project_dir):
 STATUS_ORDER = ("open", "unconfirmed", "resolved")
 
 
-def issue_history(issues, rounds):
+def issue_history(issues, rounds, closures=()):
     """One record per issue, saying only what the log can support.
 
     - `open`: the issue is in the latest recorded round of its scope.
     - `resolved`: it was blocking, and a later round of its scope does not have it.
       A re-check round re-verifies every earlier blocking issue by its repro and
-      reuses the id if it survives, so its absence there is a finding.
+      reuses the id if it survives, so its absence there is a finding. Or: a
+      later sprint took it, and the criteria that sprint named for it pass in
+      that sprint's latest verdict.
     - `unconfirmed`: it was non-blocking, and a later round does not have it.
       Nobody is asked to re-check a non-blocking issue, so its absence is not a fix.
 
@@ -244,6 +292,14 @@ def issue_history(issues, rounds):
             known.setdefault(scope_of(e), {}).setdefault(e.get("round"), e.get("commit"))
         by_issue.setdefault(issue_key(e), []).append(e)
 
+    # A closure counts while it is in the latest verdict of the sprint that made
+    # it: if a later round of that sprint fails the criterion, the issue is back.
+    closed = {}
+    for c in closures:
+        rounds_of = known.get(scope_of(c))
+        if rounds_of and isinstance(c.get("ref"), str) and c.get("round") == max(rounds_of, key=round_order):
+            closed[c["ref"]] = c
+
     history = []
     for (scope, issue_id), group in by_issue.items():
         group.sort(key=lambda e: round_order(e.get("round")))
@@ -251,6 +307,10 @@ def issue_history(issues, rounds):
         later = sorted((r for r in known[scope] if round_order(r) > round_order(last.get("round"))), key=round_order)
         blocking = last.get("blocking") is True
         status = "open" if not later else "resolved" if blocking else "unconfirmed"
+        gone_round, gone_commit = (later[0], known[scope][later[0]]) if later else (None, None)
+        closure = closed.get(issue_ref(last)) if status != "resolved" else None
+        if closure:
+            status, gone_round, gone_commit = "resolved", None, closure.get("commit")
         history.append({
             "ref": issue_ref(last),
             "id": issue_id,
@@ -262,8 +322,10 @@ def issue_history(issues, rounds):
             "rounds": sorted({e.get("round") for e in group}, key=round_order),
             "firstCommit": group[0].get("commit"),
             "lastCommit": last.get("commit"),
-            "goneInRound": later[0] if later else None,
-            "goneAtCommit": known[scope][later[0]] if later else None,
+            "goneInRound": gone_round,
+            "goneAtCommit": gone_commit,
+            "closedBy": {"scope": scope_label(scope_of(closure)), "round": closure.get("round"),
+                         "criteria": closure.get("criteria") or []} if closure else None,
             "dimension": last.get("dimension"),
             "criterionId": last.get("criterionId"),
             "summary": last.get("summary"),
@@ -312,7 +374,8 @@ def cmd_issues(args):
         "open": "Open — in the latest recorded round of its sprint, or of the final assessment",
         "unconfirmed": "Unconfirmed — non-blocking and not reported again. Nobody re-checks a "
                        "non-blocking issue, so this is not a fix",
-        "resolved": "Resolved — blocking, and gone when a later round re-checked it by its repro",
+        "resolved": "Resolved — gone when a later round re-checked it by its repro, or taken by a "
+                    "later sprint whose criteria for it passed",
     }
     for status in STATUS_ORDER:
         group = [h for h in history if h["status"] == status]
@@ -324,6 +387,10 @@ def cmd_issues(args):
             seen = f"round{'s' if len(h['rounds']) > 1 else ''} {rounds}"
             if status == "open":
                 fate = f"last at {short(h['lastCommit'])}"
+            elif h["closedBy"]:
+                by = h["closedBy"]
+                fate = (f"taken by {by['scope']} as {', '.join(by['criteria'])}, "
+                        f"passed in round {by['round']} at {short(h['goneAtCommit'])}")
             elif status == "resolved":
                 fate = f"gone in round {h['goneInRound']} at {short(h['goneAtCommit'])}"
             else:
@@ -339,6 +406,30 @@ def cmd_issues(args):
         print(f"\nNote: {unmarked} round(s) were recorded before the log kept a line per round "
               "(crystal-harness < 0.17.0). A later round that raised nothing left no trace then, "
               "so an issue it cleared can still read as open.")
+    return 0
+
+
+# ---------------------------------------------------------------- carry
+
+CARRIED_FIELDS = ("ref", "status", "blocking", "preExisting", "rounds", "lastCommit", "dimension",
+                  "summary", "repro", "observed", "expected", "file", "line", "mechanism")
+
+
+def cmd_carry(args):
+    """Hand a sprint the issues nobody has shown fixed, before its contract is drafted."""
+    history, _ = issue_history(*load_log(os.path.abspath(args.project_dir)))
+    carried = [
+        {key: h[key] for key in CARRIED_FIELDS} for h in history
+        if h["status"] != "resolved" and not (h["phase"] == "sprint" and h["sprint"] == args.sprint)
+    ]
+    report = {"sprint": args.sprint, "issues": carried}
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    blocking = sum(1 for h in carried if h["blocking"])
+    print(f"{len(carried)} known issue(s) handed to sprint {args.sprint}: "
+          f"{blocking} blocking, {len(carried) - blocking} non-blocking")
     return 0
 
 
@@ -564,6 +655,10 @@ def main():
     p = sub.add_parser("issues")
     p.add_argument("--json", action="store_true")
     p.add_argument("--project-dir", default=os.getcwd())
+    p = sub.add_parser("carry")
+    p.add_argument("--sprint", type=int, required=True, help="the sprint about to be contracted")
+    p.add_argument("--out", required=True)
+    p.add_argument("--project-dir", default=os.getcwd())
     p = sub.add_parser("candidates")
     p.add_argument("--json", action="store_true")
     p.add_argument("--project-dir", default=os.getcwd())
@@ -577,7 +672,7 @@ def main():
     p.add_argument("--out", default=None)
     p.add_argument("--project-dir", default=os.getcwd())
     args = parser.parse_args()
-    commands = {"record": cmd_record, "issues": cmd_issues, "candidates": cmd_candidates, "add": cmd_add, "list": cmd_list, "match": cmd_match}
+    commands = {"record": cmd_record, "issues": cmd_issues, "carry": cmd_carry, "candidates": cmd_candidates, "add": cmd_add, "list": cmd_list, "match": cmd_match}
     return commands[args.command](args)
 
 
