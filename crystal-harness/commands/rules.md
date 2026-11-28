@@ -18,10 +18,16 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rules.py" list
 ```
 
 `candidates` reads `.harness/issues.jsonl`, the log of every issue every validated
-verdict of this project has raised. It lists an issue id that appeared in two or more
+verdict of this project has raised. It lists an issue that appeared in two or more
 rounds, and a source file that two or more distinct issues were traced to. If it
 says there are none, say so and stop — one occurrence is an anecdote, and a rule
 written from an anecdote is how a checklist fills with noise.
+
+An issue is named with where it was raised — `sprint-02/B-1`, `final/B-api-1` —
+because an id means something only within one sprint's rounds, or within the final
+assessment's: `B-1` in sprint 1 and `B-1` in sprint 2 are two issues, and the script
+never counts one as the other coming back. `rules.py issues` shows what became of
+each, when you need more than the candidates.
 
 ## 2. Draft a rule for each candidate worth one
 
@@ -38,7 +44,7 @@ A rule is:
   "check": "For every handler in this diff that changes the datastore, perform the write, then read the row from a second connection. A 2xx with no row is a failure.",
   "paths": ["app/**"],
   "keywords": ["conn.execute"],
-  "origin": ["B-api-1"]
+  "origin": ["final/B-api-1"]
 }
 ```
 
@@ -48,8 +54,8 @@ A rule is:
   files; `keywords` are text in added lines; at least one is required, and neither
   may match everything. A rule that fires on every round stops being read. Prefer
   the narrowest trigger that still covers where the defect could reappear.
-- **`origin`** lists the issue ids it came from, so a later reader can see why it
-  exists.
+- **`origin`** lists the issues it came from, as `candidates` names them, so a
+  later reader can see why it exists.
 - One rule per kind of defect. If two candidates share a cause, write one rule.
 - Check `list` first: do not propose what an existing rule already covers.
 

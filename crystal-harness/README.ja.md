@@ -30,6 +30,7 @@ Anthropic の
 | **テストが自分で自分を保証する** | evaluator はプロジェクトのテストスイートを頼りにするが、それを書いたのは generator。落ちるテストを消したり skip したりしても、スイートは赤くならない。 | evaluator が動く前に、そのラウンドがテストに何をしたかをスクリプトが報告する。スイートが弱められていたら、以前の pass をスイートを根拠に持ち越すことはできず、verdict の validator がそれを強制する。 |
 | **上限のない run** | 「次で終わりそうだ」と見えるたびにラウンドが続く。 | 台帳をもとに確認する、任意のトークン上限とコスト上限。達したらループが止まって人間に聞き、人間が上限を上げるまで hook がハーネスのエージェントの起動を拒否する。 |
 | **同じ欠陥がまた出る** | evaluator は毎ラウンド、それまでのラウンドを何も知らない状態で始まる。一度見逃した種類の欠陥は、また見逃しうる。 | verdict より長く残る issue の記録と、そこから作る**プロジェクトルール**。ルールは、diff から読めるトリガーの付いた具体的な確認で、人間が承認したものだけが有効になる。ラウンドの diff がトリガーに当たると evaluator に渡され、verdict が1つでも漏らすと validator が却下する。 |
+| **見つけた課題が消える** | ラウンドの verdict は次のラウンドで上書きされ、誰も拾わなかった non-blocking issue は二度と話題に上らない。run が終わると、何が見つかり、それがどうなったかを誰も答えられない。 | issue の記録が、すべての issue を「どのスプリント(または final assessment)で挙がったか」とともに残し、ラウンドごとにも1行を残す。どの issue が**未解決**で、どれが後のラウンドの再確認で**解決済み**になり、どれが単に再報告されなかっただけなのかは、誰かの記憶ではなくスクリプトが答える。 |
 | **当て推量の修正** | 「直した」はずの blocking issue が戻ってきて、次の試みは前回の小型版になる。 | 任意で、戻ってきた issue を、コードに触る前に**診断**する。証拠の収集、互いを見ずに立てる3つの競合仮説、それぞれへの反証、決着をつける実験の順に進む。 |
 
 ## インストール
@@ -118,7 +119,7 @@ builder の報告も `reports/<name>.md` から `reports/builder-<name>.md` に�
 いつでも使えるコマンド:
 
 ```
-/crystal-harness:status                # run の現在地と、ここまでのコスト
+/crystal-harness:status                # run の現在地、ここまでのコスト、各 issue のその後
 /crystal-harness:qa [n|final]          # 現在の作業ツリーを単独で採点
 /crystal-harness:resume                # クラッシュ、/clear、新しいセッションの後に再開
 /crystal-harness:rules                 # 戻ってきた欠陥を、承認済みのプロジェクトルールにする
@@ -138,7 +139,7 @@ builder の報告も `reports/<name>.md` から `reports/builder-<name>.md` に�
 ├── spec.md              # planner の出力: プロダクト仕様
 ├── state.json           # run の状態
 ├── ledger.jsonl         # コスト台帳。hook がエージェントの transcript から追記する
-├── issues.jsonl         # 検証を通ったすべての verdict が挙げた issue の記録
+├── issues.jsonl         # 検証を通ったすべての verdict が挙げた issue と、各ラウンドの記録
 ├── rules.json           # 人間が承認したプロジェクトルール
 ├── handoff.md           # コンテキストリセット用の引き継ぎファイル(毎回書き直す)
 ├── journal.md           # 追記のみの、人間向けログ
@@ -579,15 +580,58 @@ generator には、正しくないまま通す手段があります。落ちる�
 
 codex レビューと同じく、このファイルはどちらのエージェントも書けません。guard が両方を止めます。
 
+### issue の記録
+
+ラウンドの `verdict.json` は、同じスプリントの次のラウンドで上書きされます。issue の履歴は verdict
+には残りません。そこで、検証を通った verdict が出るたびに(issue のない pass も含めて)、
+`scripts/rules.py record` が `.harness/issues.jsonl` に追記します。追記するのは、issue ごとの1行
+(blocking かどうかを問わず、再現手順・期待される動作・原因つき)と、ラウンドそのものの1行です。
+ラウンドの行があるので、issue を1つも挙げなかったラウンドも「前のラウンドの issue を解消した
+ラウンド」として数えられます。
+
+`rules.py issues` がこの記録を読み、各 issue がその後どうなったかを出します。
+`/crystal-harness:status` がこれを表示し、run は終了時に最初の1行を表示します。
+
+```
+4 issue(s) recorded: 1 open blocking, 1 open non-blocking, 1 unconfirmed, 1 resolved
+
+Open — in the latest recorded round of its sprint, or of the final assessment
+  sprint-02/B-1  blocking  rounds 1, 2; last at 461a708
+     Cards cannot be dragged between columns
+     cause: web/board.js:88 — drop handler reads the column id from the dragged card
+  ...
+Resolved — blocking, and gone when a later round re-checked it by its repro
+  sprint-01/B-1  blocking  round 1; gone in round 2 at d035079
+```
+
+状態はどこにも保存せず、毎回記録から導きます。だから古くなりません。そして、記録が裏づける
+ことだけを言います。
+
+- **open(未解決)** — その issue が、自分のスプリント(または final assessment)の最新のラウンドに
+  ある。
+- **resolved(解決済み)** — blocking だった issue が、後のラウンドにない。再チェックのラウンドは、
+  以前の blocking issue をすべて再現手順で検証し直すので、そこにないことは確認の結果である。
+  どのラウンド、どのコミットで消えたかも出す。
+- **unconfirmed(未確認)** — non-blocking だった issue が、後のラウンドにない。non-blocking issue を
+  再確認する役は誰にもないので、ないことは修正の証拠にならない。
+
+**issue の id は、1つのスプリント、または final assessment の中でだけ意味を持ちます。** evaluator が
+id を使い回すのは、直前のラウンドから残った欠陥に対してだけで、ほかのスプリントの verdict は
+読みません。スプリント 1 の `B-1` とスプリント 2 の `B-1` は、ラベルが同じだけの別の issue です。
+記録を読む側は、issue をどこで挙がったかと合わせて呼び(`sprint-02/B-1`、`final/B-api-1`)、
+一方を他方の再発として数えることはありません。
+
+スプリントの issue は、スプリントが終わった時点のまま残ります。最後の verdict にあった
+non-blocking issue は、何かが見直すまで open のままです。これが「run が知っていたのに直さなかった
+こと」の一覧になります。
+
 ### プロジェクトルール
 
 コンテキストリセットとは、evaluator が毎ラウンド、以前のラウンドを何も知らない状態で始まるという
 ことです。それが狙いですが、同時に、一度見逃した種類の欠陥はまた見逃しうるということでもあります。
 プロジェクトルールは、リセットを越えて残る記憶です。データとして持ち、コードで適用します。
 
-- 検証を通った verdict が出るたびに、`scripts/rules.py record` がその issue を
-  `.harness/issues.jsonl` に追記する。verdict のファイルは次のラウンドで上書きされるが、この記録は残る。
-- `/crystal-harness:rules` が記録を読み、**戻ってきたもの**(2ラウンド以上に現れた issue、2つ以上の
+- `/crystal-harness:rules` が issue の記録を読み、**戻ってきたもの**(2ラウンド以上に現れた issue、2つ以上の
   別々の issue の原因とされたソースファイル)を拾う。価値のある候補にはルールの下書きを作り、
   あなたが承認したものだけを保存する。1回だけ起きたことは逸話にすぎず、逸話から作ったルールは
   チェックリストを雑音で埋める。
@@ -930,7 +974,7 @@ crystal-harness/
 │   ├── merge_verdicts.py                # 観点ごとの verdict → 1つの verdict.json + qa.md。無理なら何も出さない
 │   ├── team_build.py                    # 分担表: 検査、有効化、builder ごとのコミット、後始末の検査、名前のゲート
 │   ├── returned_files.py                # 差し戻されたファイル: SubagentStop での保存、place、notes-path
-│   ├── rules.py                         # issue の記録、ルールの候補、承認済みルール、diff が当たるルールの判定
+│   ├── rules.py                         # issue の記録と各 issue のその後、ルールの候補、承認済みルール、diff が当たるルールの判定
 │   ├── validate_verdict.py              # verdict.json のスキーマ + モードごとに pass が意味してよいこと
 │   ├── validate_contract.py             # contract.md の基準数の上限、スコープの大きさ、ID の整合性
 │   ├── codex_review.py                  # codex プラグインを探し、diff をレビューし、codex-review.md を書く
@@ -1021,8 +1065,11 @@ skip、`.only`、`xfail`、テストコマンドの差し替えや削除、テ�
 いること、スクリプト間で名前が一致していること、拒否された書き込みを Bash で回り込めと指示する
 プロンプトが残っていないことも確かめる。
 
-**プロジェクトルールに 29 ケース**: 同じラウンドを2回記録しても記録が倍にならないこと、何をもって
-「戻ってきた」とするか、トリガーのないルールや何にでも当たるトリガーの拒否、そして判定の処理。
+**issue の記録とプロジェクトルールに 53 ケース**: 同じラウンドを2回記録しても記録が倍にならないこと、
+2つのスプリントの同じ id を別の issue として扱うこと、何をもって「戻ってきた」とするか、記録が何を
+「解決済み」と呼んでよいか(issue を挙げなかったラウンドが前のラウンドの issue を解消すること、
+non-blocking issue を修正済みと呼ばないこと、ラウンドの行がなかった頃の記録の読み方)、
+トリガーのないルールや何にでも当たるトリガーの拒否、そして判定の処理。
 `.harness/rules.json` に書かれたルール自身のキーワードが、追加した瞬間にそのルールを発火させない
 ことも含む。
 

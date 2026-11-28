@@ -62,7 +62,7 @@ def issue(issue_id, file="app/notes.py", summary="delete does not commit", **ext
 
 
 def verdict(round_number, blocking=(), non_blocking=(), phase="final", sprint=None):
-    return {"phase": phase, "sprint": sprint, "round": round_number,
+    return {"phase": phase, "sprint": sprint, "round": round_number, "overall": "fail" if blocking else "pass",
             "blockingIssues": list(blocking), "nonBlockingIssues": list(non_blocking)}
 
 
@@ -79,12 +79,32 @@ def new_project():
     return root, git(root, "rev-parse", "HEAD")
 
 
-def issues(root):
+def log_lines(root):
     path = os.path.join(root, ".harness", "issues.jsonl")
     if not os.path.isfile(path):
         return []
     with open(path, encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip()]
+
+
+def issues(root):
+    return [e for e in log_lines(root) if "id" in e]
+
+
+def rounds(root):
+    return [e for e in log_lines(root) if e.get("kind") == "round"]
+
+
+def commit(root, text):
+    """A new commit, so that two recorded rounds do not share one."""
+    write(root, "app/notes.py", text)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "change")
+    return git(root, "rev-parse", "HEAD")
+
+
+def history(root):
+    return json.loads(run(root, "issues", "--json").stdout)
 
 
 def main():
@@ -97,8 +117,13 @@ def main():
         check("record appends every issue of a verdict", proc.returncode == 0 and [e["id"] for e in log] == ["B-api-1", "N-api-1"], proc.stdout + proc.stderr)
         check("a recorded issue keeps its round, cause and blocking flag",
               log and log[0]["round"] == 1 and log[0]["file"] == "app/notes.py" and log[0]["blocking"] is True and log[1]["blocking"] is False, log[:1])
+        check("a recorded issue keeps what a later reader needs to try it again",
+              log and log[0]["repro"] == ["x"] and log[0]["observed"] == "o" and log[0]["expected"] == "e" and log[0]["line"] == 4, log[:1])
+        check("record writes one line for the round itself",
+              [(r["phase"], r["round"], r["overall"], r["blocking"], r["nonBlocking"]) for r in rounds(root)] == [("final", 1, "fail", 1, 1)], rounds(root))
         run(root, "record", v1)
-        check("recording the same round again replaces it rather than doubling it", len(issues(root)) == 2, issues(root))
+        check("recording the same round again replaces it rather than doubling it",
+              len(issues(root)) == 2 and len(rounds(root)) == 1, log_lines(root))
 
         proc = run(root, "candidates")
         check("nothing has come back after one round", proc.returncode == 0 and "No candidates" in proc.stdout, proc.stdout)
@@ -109,10 +134,11 @@ def main():
         proc = run(root, "candidates", "--json")
         candidates = json.loads(proc.stdout)
         kinds = {c["kind"]: c for c in candidates}
-        check("an issue seen in two rounds is a candidate", "recurring-issue" in kinds and kinds["recurring-issue"]["issues"] == ["B-api-1"], candidates)
+        check("an issue seen in two rounds is a candidate, named with where it was raised",
+              "recurring-issue" in kinds and kinds["recurring-issue"]["issues"] == ["final/B-api-1"], candidates)
         check("a file blamed by two distinct issues is a candidate",
               "repeat-offender-file" in kinds and kinds["repeat-offender-file"]["files"] == ["app/notes.py"]
-              and kinds["repeat-offender-file"]["issues"] == ["B-api-1", "B-api-2"], candidates)
+              and kinds["repeat-offender-file"]["issues"] == ["final/B-api-1", "final/B-api-2"], candidates)
         check("a file blamed once is not", all("app/cli.py" not in c["files"] for c in candidates))
         sprint = fixture(root, "v3.json", verdict(1, [issue("B-9", file="x.py")], phase="sprint", sprint=2))
         run(root, "record", sprint)
@@ -186,6 +212,121 @@ def main():
         check("a project with no rules file triggers nothing", proc.returncode == 0 and json.loads(proc.stdout)["rulesTotal"] == 0, proc.stdout)
         proc = run(root, "list")
         check("list says so when there are no rules", "No rules yet" in proc.stdout)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(root + "-fixtures", ignore_errors=True)
+
+    # ---- an issue id belongs to one sprint, or to the final assessment
+    root, base = new_project()
+    try:
+        run(root, "record", fixture(root, "s1.json", verdict(1, [issue("B-1", file="app/a.py", summary="save does not persist")], phase="sprint", sprint=1)))
+        run(root, "record", fixture(root, "s2.json", verdict(1, [issue("B-1", file="app/b.py", summary="cards cannot be dragged")], phase="sprint", sprint=2)))
+        run(root, "record", fixture(root, "f1.json", verdict(1, [issue("B-1", file="app/c.py", summary="export is empty")])))
+        candidates = json.loads(run(root, "candidates", "--json").stdout)
+        check("the same id in two sprints and in the final assessment is three issues, not one that came back",
+              candidates == [], candidates)
+        check("each is listed under its own sprint or the final assessment",
+              sorted(h["ref"] for h in history(root)["issues"]) == ["final/B-1", "sprint-01/B-1", "sprint-02/B-1"], history(root))
+
+        run(root, "record", fixture(root, "s2b.json", verdict(1, [issue("B-1", file="app/a.py", summary="cards cannot be dragged")], phase="sprint", sprint=2)))
+        candidates = json.loads(run(root, "candidates", "--json").stdout)
+        check("two issues that share an id still count as two against the file they share",
+              [(c["kind"], c["issues"]) for c in candidates] == [("repeat-offender-file", ["sprint-01/B-1", "sprint-02/B-1"])], candidates)
+
+        run(root, "record", fixture(root, "s2c.json", verdict(2, [issue("B-1", file="app/a.py")], phase="sprint", sprint=2)))
+        candidates = json.loads(run(root, "candidates", "--json").stdout)
+        check("an id seen in two rounds of one sprint has come back",
+              [c["issues"] for c in candidates if c["kind"] == "recurring-issue"] == [["sprint-02/B-1"]], candidates)
+        proc = run(root, "candidates")
+        check("the text form names the sprint too", "sprint-02/B-1 appeared in 2 rounds" in proc.stdout, proc.stdout)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(root + "-fixtures", ignore_errors=True)
+
+    # ---- what became of each issue
+    root, base = new_project()
+    try:
+        proc = run(root, "issues")
+        check("issues says so when nothing is recorded", proc.returncode == 0 and "No issues recorded" in proc.stdout, proc.stdout)
+
+        run(root, "record", fixture(root, "r1.json", verdict(
+            1, [issue("B-1", summary="delete does not commit"), issue("B-2", summary="rename loses the note", preExisting=True)],
+            [issue("N-1", file="app/cli.py", summary="slow list")], phase="sprint", sprint=1)))
+        by_ref = {h["ref"]: h for h in history(root)["issues"]}
+        check("everything in the latest round is open",
+              {h["status"] for h in by_ref.values()} == {"open"} and len(by_ref) == 3, by_ref)
+
+        second = commit(root, "def delete(conn, nid):\n    conn.execute('delete from notes where id=?', (nid,))\n    conn.commit()\n")
+        run(root, "record", fixture(root, "r2.json", verdict(2, [issue("B-2", summary="rename loses the note")], phase="sprint", sprint=1)))
+        by_ref = {h["ref"]: h for h in history(root)["issues"]}
+        check("a blocking issue a later round no longer has is resolved, with the round and commit that showed it",
+              by_ref["sprint-01/B-1"]["status"] == "resolved" and by_ref["sprint-01/B-1"]["goneInRound"] == 2
+              and by_ref["sprint-01/B-1"]["goneAtCommit"] == second and by_ref["sprint-01/B-1"]["firstCommit"] == base, by_ref)
+        check("a blocking issue that survived stays open and lists both rounds",
+              by_ref["sprint-01/B-2"]["status"] == "open" and by_ref["sprint-01/B-2"]["rounds"] == [1, 2]
+              and by_ref["sprint-01/B-2"]["preExisting"] is True, by_ref)
+        check("a non-blocking issue that was not reported again is unconfirmed, never resolved",
+              by_ref["sprint-01/N-1"]["status"] == "unconfirmed" and by_ref["sprint-01/N-1"]["goneInRound"] == 2, by_ref)
+
+        third = commit(root, "def delete(conn, nid):\n    conn.execute('delete from notes where id=?', (nid,))\n    conn.commit()\n# rename fixed\n")
+        run(root, "record", fixture(root, "r3.json", verdict(3, phase="sprint", sprint=1)))
+        report = history(root)
+        by_ref = {h["ref"]: h for h in report["issues"]}
+        check("a round that raised nothing still clears the blocking issue before it",
+              by_ref["sprint-01/B-2"]["status"] == "resolved" and by_ref["sprint-01/B-2"]["goneInRound"] == 3
+              and by_ref["sprint-01/B-2"]["goneAtCommit"] == third, by_ref)
+        check("the counts add up, and every round here left its own line",
+              report["counts"] == {"total": 3, "openBlocking": 0, "openNonBlocking": 0, "unconfirmed": 1, "resolved": 2}
+              and report["unmarkedRounds"] == 0, report["counts"])
+
+        run(root, "record", fixture(root, "f1.json", verdict(1, [issue("B-api-1", summary="export is empty")], [issue("N-api-1", summary="no empty state")])))
+        report = history(root)
+        check("a later final round does not close or reopen a sprint's issues",
+              {h["ref"]: h["status"] for h in report["issues"]} == {
+                  "final/B-api-1": "open", "final/N-api-1": "open",
+                  "sprint-01/B-1": "resolved", "sprint-01/B-2": "resolved", "sprint-01/N-1": "unconfirmed"}, report["issues"])
+        check("open issues come first, blocking before non-blocking",
+              [h["ref"] for h in report["issues"]][:3] == ["final/B-api-1", "final/N-api-1", "sprint-01/N-1"], [h["ref"] for h in report["issues"]])
+        check("the last sighting's repro travels with the issue", report["issues"][0]["repro"] == ["x"] and report["issues"][0]["expected"] == "e")
+
+        proc = run(root, "issues")
+        lines = proc.stdout.splitlines()
+        check("the first line of the text form is the whole tally",
+              lines and lines[0] == "5 issue(s) recorded: 1 open blocking, 1 open non-blocking, 1 unconfirmed, 2 resolved", lines[:1])
+        check("the text form says where each issue went",
+              f"sprint-01/B-1  blocking  round 1; gone in round 2 at {second[:7]}" in proc.stdout
+              and f"sprint-01/B-2  blocking, pre-existing  rounds 1, 2; gone in round 3 at {third[:7]}" in proc.stdout
+              and "sprint-01/N-1  non-blocking  round 1; not in round 2" in proc.stdout
+              and f"final/B-api-1  blocking  round 1; last at {third[:7]}" in proc.stdout
+              and "cause: app/notes.py:4 — handler never commits" in proc.stdout and "Note:" not in proc.stdout, proc.stdout)
+
+        run(root, "record", fixture(root, "f2.json", verdict(2, [issue("B-api-2", summary="import drops rows")])))
+        run(root, "record", fixture(root, "f3.json", verdict(3, [issue("B-api-1", summary="export is empty")])))
+        by_ref = {h["ref"]: h for h in history(root)["issues"]}
+        check("an issue that went away and came back is open again",
+              by_ref["final/B-api-1"]["status"] == "open" and by_ref["final/B-api-1"]["rounds"] == [1, 3]
+              and by_ref["final/B-api-2"]["status"] == "resolved", by_ref)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(root + "-fixtures", ignore_errors=True)
+
+    # ---- a log written before rounds had their own line
+    root, base = new_project()
+    try:
+        old = [{"ts": "2026-11-20T00:00:00Z", "phase": "final", "sprint": None, "round": r, "commit": base, "id": i,
+                "blocking": True, "preExisting": False, "dimension": None, "criterionId": None,
+                "summary": "s", "file": "app/notes.py", "mechanism": "m"} for r, i in ((1, "B-1"), (1, "B-2"), (2, "B-2"))]
+        write(root, ".harness/issues.jsonl", "".join(json.dumps(e) + "\n" for e in old))
+        report = history(root)
+        check("an old log is still read: rounds are taken from the issues they raised",
+              {h["ref"]: h["status"] for h in report["issues"]} == {"final/B-1": "resolved", "final/B-2": "open"}
+              and report["unmarkedRounds"] == 2, report)
+        proc = run(root, "issues")
+        check("and the text form says what such a log cannot show", "Note: 2 round(s) were recorded before" in proc.stdout, proc.stdout)
+        check("an old entry with no line number or repro prints without one",
+              "cause: app/notes.py — m" in proc.stdout and proc.returncode == 0, proc.stdout)
+        candidates = json.loads(run(root, "candidates", "--json").stdout)
+        check("candidates reads an old log the same way", [c["issues"] for c in candidates if c["kind"] == "recurring-issue"] == [["final/B-2"]], candidates)
     finally:
         shutil.rmtree(root, ignore_errors=True)
         shutil.rmtree(root + "-fixtures", ignore_errors=True)
