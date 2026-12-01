@@ -94,8 +94,19 @@ def test_add():
         proc = run(root, "add", "--text", "Dark mode", "--title", "Theme")
         check("ids count up", proc.returncode == 0 and by_id(root)["BL-2"]["title"] == "Theme", proc.stdout)
 
-        check("an empty text is refused", run(root, "add", "--text", "   ").returncode == 1 and len(lines(root)) == 2)
-        check("an over-long text is refused", run(root, "add", "--text", "x" * 4001).returncode == 1 and len(lines(root)) == 2)
+        hostile = "Show `uptime` and $(whoami) in the footer; say \"it's live\"\n\nOn two lines."
+        path = write(root, ".harness/artifacts/backlog-item.txt", hostile)
+        proc = run(root, "add", "--text-file", path)
+        check("text from a file is recorded as written, quotes and all",
+              proc.returncode == 0 and by_id(root)["BL-3"]["text"] == hostile, proc.stdout + proc.stderr)
+        run(root, "decide", "--reject", "BL-3", "--note-file", path)
+        check("a note from a file is recorded as written", by_id(root)["BL-3"]["note"] == hostile, by_id(root)["BL-3"])
+        before = len(lines(root))
+        check("--text and --text-file together are refused", run(root, "add", "--text", "a", "--text-file", path).returncode == 1)
+        check("a missing text file is refused", run(root, "add", "--text-file", os.path.join(root, "nope.txt")).returncode == 1)
+        check("add with no text at all is refused", run(root, "add").returncode == 1 and len(lines(root)) == before)
+        check("an empty text is refused", run(root, "add", "--text", "   ").returncode == 1 and len(lines(root)) == before)
+        check("an over-long text is refused", run(root, "add", "--text", "x" * 4001).returncode == 1 and len(lines(root)) == before)
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

@@ -32,6 +32,7 @@ them toward the one place that makes them real — `spec.md`:
 The file is JSON Lines and append-only.
 
 Usage:
+    backlog.py add --text-file .harness/artifacts/backlog-item.txt
     backlog.py add --text "Export a session history as CSV"
     backlog.py collect .harness/sprints/03
     backlog.py list [--status proposed] [--json]
@@ -230,14 +231,37 @@ def clean_text(value, limit=MAX_TEXT):
     return text if text and len(text) <= limit else None
 
 
+def text_argument(inline, path, name):
+    """The value of `--<name>` or of the file `--<name>-file` points at.
+
+    A human's own words go through a file, not a shell argument: text holding a
+    quote, a backtick or `$(…)` must reach the log as it was written, and must
+    not be run. Returns (text or None, error or None).
+    """
+    if inline is not None and path is not None:
+        return None, f"give --{name} or --{name}-file, not both"
+    if path is None:
+        return inline, None
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read(), None
+    except (OSError, UnicodeDecodeError) as exc:
+        return None, f"could not read {path}: {exc}"
+
+
 def cmd_add(args):
     project_dir = os.path.abspath(args.project_dir)
     problem = require_run(project_dir)
     if problem:
         return fail(problem)
-    text = clean_text(args.text)
+    raw, error = text_argument(args.text, args.text_file, "text")
+    if error:
+        return fail(error)
+    if raw is None:
+        return fail("give the item with --text-file (or --text)")
+    text = clean_text(raw)
     if text is None:
-        return fail(f"--text must be a non-empty string of at most {MAX_TEXT} characters")
+        return fail(f"the item must be a non-empty text of at most {MAX_TEXT} characters")
     title = clean_text(args.title, 200) if args.title is not None else None
     if args.title is not None and title is None:
         return fail("--title must be a non-empty string of at most 200 characters")
@@ -436,7 +460,10 @@ def cmd_decide(args):
         for line in errors:
             print(f"backlog: {line}", file=sys.stderr)
         return 1  # nothing is recorded unless every named item can be decided
-    note = clean_text(args.note) if args.note is not None else None
+    raw_note, error = text_argument(args.note, args.note_file, "note")
+    if error:
+        return fail(error)
+    note = clean_text(raw_note) if raw_note is not None else None
     lines = [{"kind": "decision", "ts": now_iso(), "id": item_id, "decision": decision, "note": note}
              for decision, ids in (("approved", approve), ("rejected", reject)) for item_id in ids]
     append_lines(project_dir, lines)
@@ -515,7 +542,8 @@ def main():
     parser = argparse.ArgumentParser(description="crystal-harness backlog")
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("add", help="record an item the human asked for")
-    p.add_argument("--text", required=True)
+    p.add_argument("--text", default=None)
+    p.add_argument("--text-file", default=None, help="a file holding the item's text, verbatim")
     p.add_argument("--title", default=None)
     p.add_argument("--project-dir", default=os.getcwd())
     p = sub.add_parser("collect", help="record the proposals agents left in a round directory")
@@ -529,6 +557,7 @@ def main():
     p.add_argument("--approve", nargs="*", default=[])
     p.add_argument("--reject", nargs="*", default=[])
     p.add_argument("--note", default=None)
+    p.add_argument("--note-file", default=None, help="a file holding the human's reason, verbatim")
     p.add_argument("--project-dir", default=os.getcwd())
     p = sub.add_parser("pending", help="write the approved items that are not in the spec yet")
     p.add_argument("--sprint", type=int, required=True, help="the sprint about to be contracted")

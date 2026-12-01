@@ -21,14 +21,18 @@ another session: an item recorded now waits for that sprint to end.
 
 ## With an argument — add an item
 
-`$ARGUMENTS` is what the human wants. Record it as they wrote it:
+`$ARGUMENTS` is what the human wants. Record it as they wrote it. Write the
+argument, character for character, to `.harness/artifacts/backlog-item.txt` with
+the Write tool, then:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/backlog.py" add --text "<the argument, verbatim>"
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/backlog.py" add --text-file .harness/artifacts/backlog-item.txt
 ```
 
-Do not expand it, tidy it, or turn it into a design — the planner does the
-expanding, from the human's own words. If it says "already records this", pass
+Never put the human's text on the command line: a quote, a backtick or `$(…)` in
+it would be read by the shell instead of recorded. Do not expand the text, tidy
+it, or turn it into a design — the planner does the expanding, from the human's
+own words. If it says "already records this", pass
 that line on and stop.
 
 An item the human adds is approved by being asked for. Append one line to
@@ -56,8 +60,12 @@ of it — the text, who raised it and in which sprint or round, the evidence
 approve and which to reject. **Wait for the answer.** Then record exactly that:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/backlog.py" decide --approve BL-2 BL-5 --reject BL-3 --note "<their reason, if they gave one>"
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/backlog.py" decide --approve BL-2 BL-5 --reject BL-3
 ```
+
+If they gave a reason, write it to `.harness/artifacts/backlog-note.txt` with the
+Write tool and add `--note-file .harness/artifacts/backlog-note.txt` — their words
+do not go on the command line either.
 
 - **You propose nothing and decide nothing.** Do not recommend approval because a
   proposal reads as sensible, and never approve on your own: an agent that can add
