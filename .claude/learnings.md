@@ -324,3 +324,21 @@ designed to need several steps. Claude Code 2.1.330, evaluator effort `high` thr
 - "Not in the next verdict" means resolved only for a blocking issue: a re-check round is
   told to re-verify those by their repro. Nobody re-checks a non-blocking issue, so the
   same absence proves nothing — `rules.py issues` calls it `unconfirmed`, not resolved.
+
+## 2026-12-01: the no-sprint mode, the sprint cap and the budget caps were removed (0.19.0)
+
+- `useSprints: false` (one long build, then final rounds) is gone; every run is the sprint
+  loop followed by the final assessment. Two modes meant every feature had to be designed
+  twice, and the one that was off by default was the one nobody ran: the id-collision bug
+  of 0.17.0 sat in sprint mode untripped. The sprint is also the only unit that has a
+  directory, an issue scope and a contract of its own, which work added after the first
+  spec will need.
+- `maxSprints` and the `build` argument are gone. It was a count the orchestrator kept in
+  prose, no script read it, and at 50 it never fired; the spec's feature ordering ends the
+  loop.
+- `maxRunTokens`, `maxRunCostUsd`, `costPerMTokUsd`, `ledger.py budget` / `gate` and the
+  `PreToolUse` hook on `Agent|Workflow` are gone: the plugin is used on a subscription,
+  where a dollar figure means nothing. The ledger still records tokens and wall time.
+  Entries above that mention the budget gate describe code that no longer exists.
+- What still ends a run early is the account's usage limit (see 2026-08-09), and
+  `/crystal-harness:resume` is the way back from that.

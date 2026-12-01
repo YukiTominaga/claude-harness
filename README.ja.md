@@ -82,15 +82,17 @@ flowchart TB
 
 ### 誰が何を作り、誰がそれを使うか
 
-デフォルトのモード(`useSprints: false`)の流れです。矢印はファイルの受け渡しで、
-各エージェントのラベルはそのエージェントが判断する内容です。
+スプリントの1ラウンド(実装して、採点する)の流れです。矢印はファイルの受け渡しで、
+各エージェントのラベルはそのエージェントが判断する内容です。pass なら次のスプリントへ、
+最後のスプリントのあとなら final assessment へ進みます。
 
 ```mermaid
 flowchart LR
     idea(["1行のアイデア"]) --> planner
     planner["harness-planner<br/><i>判断: スコープ</i>"] --> spec[/"spec.md"/]
     spec --> hgate{"👤 spec を承認"}
-    hgate --> gen
+    hgate --> ct[/"contract.md<br/>(次の図)"/]
+    ct --> gen
 
     gen["harness-generator<br/><i>判断: どう作るか</i>"] --> code[/"アプリのコード + commit"/]
     gen --> notes[/"build-notes.md"/]
@@ -98,20 +100,20 @@ flowchart LR
     code --> codex["codex レビュー<br/><i>指摘を挙げる</i>"]
     codex --> cr[/"codex-review.md"/]
 
-    spec & code & notes & cr --> evalr["harness-evaluator<br/><i>判断: pass / fail</i>"]
+    spec & ct & code & notes & cr --> evalr["harness-evaluator<br/><i>判断: pass / fail</i>"]
     evalr --> qa[/"qa.md"/]
     evalr --> vj[/"verdict.json"/]
 
     vj --> vv{"validate_verdict.py<br/>この pass は許されるか?"}
     vv -- "違反あり → 1回だけ差し戻し" --> evalr
     vv -- 妥当 --> branch{"オーケストレーター<br/>overall は?"}
-    branch -- "pass" --> done(["phase: done"])
+    branch -- "pass" --> next(["次のスプリントへ。最後のスプリントのあとは<br/>final assessment へ"])
     branch -- "fail → blocking issue だけ修正" --> gen
     branch -- "停止ルールに該当" --> blocked(["👤 phase: blocked"])
 ```
 
-`useSprints: true` にすると、各スプリントの実装の前に contract の合意が入ります。
-上のループをスプリントごとに回したあと、仕様全体に対する final assessment を行います。
+run 全体の流れです。各スプリントの実装の前に contract の合意が入り、上のループを
+スプリントごとに回し、最後に仕様全体に対する final assessment を行って run が終わります。
 
 ```mermaid
 flowchart LR
@@ -125,6 +127,8 @@ flowchart LR
     g2 --> loop["codex → evaluator の QA →<br/>検証 → pass / 修正"]
     loop -- "pass、次のスプリントへ" --> g1
     loop -- "feature ordering を消化" --> final["final assessment<br/>evaluator が spec.md から SPEC-n を導出"]
+    final -- "fail → blocking issue を修正して<br/>再評価" --> final
+    final -- "pass" --> done(["phase: done"])
 ```
 
 ループの横に、もう2つ部品があります。4つ目のエージェント `harness-investigator` は、任意の
@@ -132,8 +136,8 @@ flowchart LR
 もう一度試す前に突き止めます。`rules.py` は、このプロジェクトの evaluator が学んだこと(issue の記録と、
 人間が承認したルール)を保持し、後のラウンドはそのルールに照らして確認されます。
 
-`teamBuild: true` にすると、最初のビルドを担当する generator 1体が、同時に動く最大3体の
-`builder-<名前>` の teammate に置き換わります。各 builder は guard によって、検査済みの分担表が
+`teamBuild: true` にすると、スプリントの最初のビルドを担当する generator 1体が、同時に動く
+最大3体の `builder-<名前>` の teammate に置き換わります。各 builder は guard によって、検査済みの分担表が
 割り当てたパスだけに書き込めます。`team_build.py` が分担表の検査、builder ごとのコミット、
 後始末の確認を行います。fail 後の修正は、今までどおり generator 1体が担当します。
 

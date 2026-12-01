@@ -24,9 +24,8 @@ Modeled on Anthropic's
 | **A grader with the author's priors** | Generation and evaluation are separate agents, but still the same model family reading a diff that family wrote. | An optional independent review of each diff by a non-Claude model (the `codex` plugin), recorded as evidence the evaluator must confirm against the code — never as a gate. |
 | **QA too slow to run** | Browser verification dominates the cost of a round, so it gets skipped informally and nobody records that it was. | Browser verification is a config flag with **three recorded modes**. A round that skipped it says so in the verdict, and a round that wanted it and did not get it can never pass. |
 | **Tests that vouch for themselves** | The evaluator leans on the project's test suite, and the generator wrote it. A failing test deleted or skipped never shows up as a red suite. | A script reports what each round did to the tests before the evaluator runs. If the suite was weakened, no earlier pass may be carried on its strength, and the verdict validator enforces that. |
-| **A run with no ceiling** | Rounds keep going because each one looks like it might be the last. | Optional token and cost caps, checked from the ledger. When one is reached the loop stops and asks, and a hook refuses to start another harness agent until a human raises it. |
 | **The same defect, again** | Every evaluator starts a round knowing nothing about the rounds before it, so a kind of defect it missed once it can miss again. | An issue log that outlives the verdicts, and **project rules** drawn from it: concrete checks with a trigger readable from a diff, approved by a human, handed to the evaluator whenever a round's diff hits the trigger. The validator rejects a verdict that leaves one out. |
-| **Findings that vanish** | A round's verdict is overwritten by the next one, and a non-blocking issue nobody picked up is never mentioned again. After the run, nobody can say what was found or what became of it. | The issue log keeps every issue with the sprint or final assessment that raised it, and a line for every round. A script — not anyone's memory — says which issues are **open**, which a later round re-checked and found **resolved**, and which were simply not reported again. In sprint mode the next contract is handed every unresolved one and has to say whether it takes it or leaves it. |
+| **Findings that vanish** | A round's verdict is overwritten by the next one, and a non-blocking issue nobody picked up is never mentioned again. After the run, nobody can say what was found or what became of it. | The issue log keeps every issue with the sprint or final assessment that raised it, and a line for every round. A script — not anyone's memory — says which issues are **open**, which a later round re-checked and found **resolved**, and which were simply not reported again. The next sprint's contract is handed every unresolved one and has to say whether it takes it or leaves it. |
 | **A fix that was a guess** | A blocking issue comes back after it was "fixed", and the next attempt is a smaller version of the last. | Optionally, a returning issue is **diagnosed** before anyone touches the code again: evidence, three competing hypotheses argued apart, a refutation of each, then the experiments that decide. |
 
 ## Install
@@ -101,6 +100,16 @@ started on an older version keeps working after the update: whoever reads a
 round's notes reads `build-notes.md`, falls back to the legacy `report.md` only when
 `build-notes.md` is absent, and ignores the legacy file when both exist. See
 "[`build-notes.md`, formerly `report.md`](#build-notesmd-formerly-reportmd)".
+
+**0.19.0 removed the no-sprint mode, the sprint cap and the budget caps.** Every run
+is now the sprint loop followed by the final assessment, and
+`/crystal-harness:build` takes no argument. `useSprints`, `maxSprints`,
+`maxRunTokens`, `maxRunCostUsd` and `costPerMTokUsd` in an existing `config.json`
+are ignored. A run that was built without sprints (`useSprints: false`) on an
+older version is not put through a sprint loop after the update: it continues
+with its final assessment, and one whose single build was interrupted stops and
+asks you. See "A run started before 0.19.0" in
+[`commands/build.md`](commands/build.md).
 
 ## Quickstart
 
@@ -238,9 +247,7 @@ message appears rather than summing a transcript that is one request short.)
 This exists because the most important recurring judgement in this design is *is this
 component still worth its cost*, and that cannot be answered from prose.
 `/crystal-harness:status` prints `ledger.py report`: a per-agent and a per-round table, and the
-evaluator's share of the run. Set `harness.costPerMTokUsd` and it adds estimated
-dollars — as four per-category rates, because most tokens in a long session are
-cache reads, which cost a fraction of fresh input.
+evaluator's share of the run.
 
 Without this, the "what to strip" section below would be an opinion. With it, "the
 evaluator found nothing in the last four sprints and cost 38% of the run" is a fact.
@@ -341,7 +348,6 @@ from `hooks/hooks.json` (python3 is assumed to be present).
   },
   "harness": {
     "useEvaluator": true,
-    "useSprints": false,              // true → per-item contracts (v1 mode)
     "contextReset": true,             // false → keep one agent across phases
     "browserVerification": false,     // true → drive the UI with Playwright
     "codexReview": "auto",            // "auto" | true | false
@@ -350,14 +356,9 @@ from `hooks/hooks.json` (python3 is assumed to be present).
     "diagnoseRecurringIssues": false, // true → diagnose a blocking issue that came back
     "parallelEvaluation": false,      // true → one evaluator per lens, merged by a script
     "reproduceBlockingIssues": true,  // parallel evaluation only: re-try each blocking issue
-    "maxSprints": 50,
     "maxRevisionsPerSprint": 5,
     "maxAcceptanceCriteria": 20,      // cap per sprint contract, enforced by validate_contract.py
-    "maxFinalQaRounds": 5,
-    "maxRunTokens": null,             // stop and ask once agents have used this many tokens
-    "maxRunCostUsd": null,            // … or cost this much (needs costPerMTokUsd)
-    "costPerMTokUsd": null            // {input, output, cacheWrite, cacheRead} in USD per MTok
-                                      // → estimated $ in /crystal-harness:status
+    "maxFinalQaRounds": 5
   }
 }
 ```
@@ -368,15 +369,11 @@ settings, then shows you each value annotated with where it came from. The defau
 apply only to a greenfield directory. **It never invents a dev command** — ambiguous
 detection is a question, not a guess.
 
-`useSprints` defaults to `false` because the generator and evaluator are pinned to
-`claude-opus-5-5` (see below) regardless of this config — per-sprint decomposition
-was a safety net for models that lost coherence over long sessions, and Opus 5.5
-doesn't need it. Set it to `true` for a spec large or tightly-coupled enough that
-reviewing it in small, evaluated increments beats one long build plus a converging
-tail of final-QA rounds — there's no automatic signal for this, so ask if scope
-looks large. `maxFinalQaRounds` defaults to 5, not 3, for the same reason: with
-sprints off, defect-catching moves from many small per-sprint checks to fewer large
-end-of-run ones, so the round budget needs more room to converge.
+Nothing caps the number of sprints or what a run may spend: the spec's feature
+ordering decides how many sprints there are, and the loop stops only on its
+stopping rules — revisions exhausted (`maxRevisionsPerSprint`), an issue that
+keeps coming back, a final assessment that does not converge
+(`maxFinalQaRounds`, default 5).
 
 `browserVerification` defaults to `false`, and this is the change that makes a QA
 round cheap. Driving the app through Playwright is the most expensive thing the
@@ -417,8 +414,7 @@ reaching for a cheaper model.
 
 ## How the loop works
 
-Per sprint, with `useSprints: true` (the smaller-increments alternative to the
-default):
+Per sprint:
 
 1. **Contract.** A fresh generator cuts the next sprint from the spec's feature
    ordering and writes `contract.md`: scope, out-of-scope, **pinned interfaces** (the
@@ -454,24 +450,13 @@ default):
 7. **Branch.** Pass → commit, next sprint. Fail → a fresh generator revises against
    the **blocking issues only**.
 8. **Stop rather than loop.** The run halts and asks you when revisions are exhausted,
-   when the same blocking issue recurs three times, when the evaluator runs degraded
-   twice, or when `maxSprints` is reached.
+   when the same blocking issue recurs three times, or when the evaluator runs
+   degraded twice.
 9. **Final assessment.** When the feature ordering is exhausted, a fresh evaluator
    grades the whole product against `spec.md` with `SPEC-n` criteria it derives itself.
-   Fail → a build round against the blocking issues, then re-assess. **The run is not
-   done until this passes.**
-
-**With `useSprints: false` (the default)**, steps 1–2 and 7–8 disappear: a single
-fresh generator gets `spec.md` and builds the whole product in one long coherent
-session, then the final assessment loop (step 9) runs rounds of QA and fixes to
-completion or to `maxFinalQaRounds`. This is not hypothetical — a real run against a
-10-item spec built the full product in one 72-minute generator session, then took
-three final-QA rounds to reach a clean pass (round 1 found a real state-desync bug;
-its fix caused two smaller regressions round 2 caught; round 3 confirmed all three
-fixed with zero blocking issues, 39/39 criteria passing). Defect-catching that would
-have happened per-sprint under `useSprints: true` happens in this end-of-run
-convergence instead — which is why `maxFinalQaRounds` defaults higher (5) than a
-sprint-mode final assessment would need.
+   Fail → a build round against the blocking issues, then re-assess, for at most
+   `maxFinalQaRounds` rounds (default 5) before the run stops and asks you. **The run
+   is not done until this passes.**
 
 ### The rubric
 
@@ -615,7 +600,7 @@ A sprint's issues stay as the sprint left them: a non-blocking issue in its last
 verdict stays open until something re-examines it. That is the list of what the run
 knew about and did not fix.
 
-**In sprint mode, the next contract is what re-examines it.** A revision works
+**The next contract is what re-examines it.** A revision works
 blocking issues only, so without this a non-blocking issue is never looked at
 again. Before each sprint is contracted, `rules.py carry` writes every issue that
 is not resolved to `sprints/NN/known-issues.json`, and the contract has to say of
@@ -640,8 +625,8 @@ it:
   later round of that sprint fails the criterion, the issue is open again.
 - **A left issue is handed to the sprint after.**
 
-With `useSprints: false` there is no contract and so no such point: non-blocking
-issues are recorded and listed, and nothing in the run picks them up.
+An issue that is still left when the last sprint ends has no next contract to go
+to: it stays in the list `rules.py issues` prints.
 
 ### Project rules
 
@@ -714,7 +699,7 @@ sleep and retry a round added to its tests, so the evaluator sees each.
 
 ### Team build
 
-Off by default (`teamBuild: false`). When on, the first build of a round is done by
+Off by default (`teamBuild: false`). When on, the first build of a sprint is done by
 up to `maxBuilders` generators working at the same time, each an agent-team
 teammate named `builder-<name>`. Two generators on one working tree collide —
 that is why the harness otherwise runs one at a time — so a team build happens
@@ -803,20 +788,6 @@ measurement yet of what the lenses find that a single evaluator misses. Each len
 and each reproduction is its own ledger entry, so one run with it on and one with
 it off, against the same spec, is the comparison that would justify the cost.
 
-### Budget
-
-`maxRunTokens` and `maxRunCostUsd` cap what a run may spend on agents, as counted by
-the ledger. The orchestrator checks before every spawn (`ledger.py budget`) and
-stops to ask when a cap is reached. Because a stopping rule stated only in prose is
-a rule that gets skipped, a `PreToolUse` hook makes it a guarantee: once a cap is
-reached it denies starting any harness agent or the `evaluate` workflow, and only a
-human editing the cap in `config.json` lifts it.
-
-A cost cap needs prices. `maxRunCostUsd` with no `costPerMTokUsd` is reported as
-unenforceable and stops the run — a cap somebody set that silently does nothing is
-worse than no cap. The hook itself fails open: it is a cost control, not an
-ownership boundary, so an error in it never blocks work.
-
 ### Independent review
 
 When the [`codex`](https://github.com/openai/codex-plugin-cc) plugin is installed
@@ -863,29 +834,17 @@ contains superseded decisions.
 
 Every component here encodes an assumption about what the model cannot do alone, and
 those assumptions expire. In the source post's own v2, the sprint construct became
-unnecessary once the model could sustain 2+ hour coherent sessions — this plugin's
-generator and evaluator are pinned to `claude-opus-5-5`, a model in that class, so the
-default configuration already reflects that stripping. What follows is what's already
+unnecessary once the model could sustain 2+ hour coherent sessions. This plugin
+keeps sprints all the same — they are how every run is built, not something a flag
+strips — so they are not on the list below. What follows is what's already
 stripped, what still isn't, and the evidence for each — not a to-do list.
 
 **Use the ledger, not your impression.** `/crystal-harness:status` gives you tokens, wall time
 and per-agent share; the per-round scores tell you whether rounds still buy anything.
 When a future model lands, remove one component at a time and compare the next run's
-final assessment against the last, the same way the change below was made.
+final assessment against the last.
 
-**1. Sprints — already off by default (`useSprints: false`).** Sprints exist to bound
-a session to what the model can hold coherently; Opus 5.5 doesn't need that bound. This
-isn't a guess: a real run against a 10-item spec built the whole product in one
-72-minute session and reached a clean final-QA pass in three rounds — cheaper and
-faster than the sprint-mode equivalent for the same spec (one sprint alone ran
-$20.13; the full v2 run, all 10 items to a pass, ran $44.18). Set `useSprints: true`
-when a spec is large or tightly-coupled enough that small, reviewed-as-you-go
-increments beat one long build plus a converging tail of final-QA rounds — there is
-no automatic signal for this, so ask the human if scope looks large. If you're
-evaluating a *newer* model than Opus 5.5 for the generator role, this is still the
-first thing to re-check, the same way it was checked here.
-
-**2. Browser verification — already off by default (`browserVerification: false`).**
+**1. Browser verification — already off by default (`browserVerification: false`).**
 This one is not a model-capability bet, it is a cost one, and it is the only entry
 here where stripping *removes* coverage on purpose rather than because the
 coverage stopped being needed. The browser is the most expensive instrument in the
@@ -896,34 +855,34 @@ to turn it back on:* the product's value is in the interface, a round's failures
 are clustering in surfaces rather than endpoints, or you are about to ship — the
 final assessment of anything real should see the interface at least once.
 
-**3. The evaluator on tasks the model already handles solo — `useEvaluator: false`.**
-Still on by default, and the evidence from the same run says it should stay on: the
-generator's own self-check pronounced its first fix correct, and only the evaluator
-caught that the fix had silently caused two new regressions. That is the exact
-failure this component exists to catch, and it fired on Opus 5, not just on older
-models. **It is worth its cost only when the task sits beyond what the model does
-reliably alone** — the same run showed that boundary hasn't moved past the evaluator
+**2. The evaluator on tasks the model already handles solo — `useEvaluator: false`.**
+Still on by default, and the evidence from a real run against a 10-item spec says it
+should stay on: the generator's own self-check pronounced its first fix correct, and
+only the evaluator caught that the fix had silently caused two new regressions. That
+is the exact failure this component exists to catch, and it fired on Opus 5, not just
+on older models. **It is worth its cost only when the task sits beyond what the model
+does reliably alone** — that run showed that boundary hasn't moved past the evaluator
 yet, at least for stateful, multi-surface UIs. *Signal it has:* the ledger shows the
 evaluator taking a large share while several consecutive verdicts come back `pass`
 with no blocking issues, and the non-blocking issues it raises were already in the
 generator's report.
 
-**4. The planner.** Load-bearing longer than the other two, because under-scoping is
+**3. The planner.** Load-bearing longer than the other two, because under-scoping is
 a failure of what the prompt asked for, not of model capability. There is no flag —
 stop running `/crystal-harness:plan` and write `spec.md` yourself. *Signal:* you barely edit
 the spec, and a generator given the raw one-line idea produces the same feature list
 the planner would have.
 
-**5. The final assessment — keep it longest.** It is the only check graded against
-criteria the generator never helped write. Its cost is one evaluator pass per run in
-sprint mode; with sprints off it is however many rounds `maxFinalQaRounds` allows —
-the real run above needed three.
+**4. The final assessment — keep it longest.** It is the only check graded against
+criteria the generator never helped write. Its cost is one evaluator pass per run
+when the first round passes; each round that fails adds a fix and a re-assessment,
+up to `maxFinalQaRounds`.
 
 **A caveat on all of this: n = 1.** One spec, one run, one model. Re-run this kind of
 comparison — not just re-read this section — before trusting a default this plugin
 ships to change your own project's behavior.
 
-**6. The artifact protocol — keep it.** `handoff.md`, `state.json` and the file-based
+**5. The artifact protocol — keep it.** `handoff.md`, `state.json` and the file-based
 contract are not compensating for a model weakness. They are how a run survives a
 crash, a `/clear`, a new session, and a different machine. That does not expire with
 context length.
@@ -935,7 +894,7 @@ its diagnoses come back `low` confidence, or name the cause the evaluator had
 already written in the verdict.
 
 **Team build — not on yet either, for the same reason.** *Signal to turn it on:*
-the product has a real seam and the single build is the long pole of the run.
+the product has a real seam and a sprint's first build is the long pole of the run.
 *Signal to turn it back off:* the ledger shows the builders together costing well
 over what one generator did on a comparable spec, or the evaluator's first round
 keeps finding defects at the boundary the split plan drew.
@@ -949,7 +908,7 @@ the code. *Signal to turn it back off:* the ledger shows the lenses costing a
 multiple of a single evaluator while the merged verdicts match what the single
 evaluator returned on the same build.
 
-**7. The rubric — keep it, and keep re-calibrating it.** What expires is the
+**6. The rubric — keep it, and keep re-calibrating it.** What expires is the
 calibration, not the mechanism: as baseline output quality rises, a 3 on Originality
 that was defensible becomes a 2. Re-read `calibration-examples.md` against your own
 recent output periodically and move the anchors.
@@ -999,7 +958,7 @@ crystal-harness/
 ├── scripts/
 │   ├── guard_harness_artifacts.py       # the ownership policy the PreToolUse hook runs
 │   ├── inject_harness_context.py        # SessionStart notice when a run exists here
-│   ├── ledger.py                        # cost ledger: SubagentStop hook, codex append, report, budget gate
+│   ├── ledger.py                        # cost ledger: SubagentStop hook, codex append, report
 │   ├── test_changes.py                  # what a round did to the tests: deleted, skipped, re-pointed
 │   ├── merge_verdicts.py                # lens verdicts → one verdict.json + qa.md, or no verdict at all
 │   ├── team_build.py                    # split plan: validate, activate, per-builder commit, check, naming gate
@@ -1113,13 +1072,12 @@ fails again, a rule with no trigger or a trigger that
 matches everything being refused, and the matcher — including a rule's own keyword
 in `.harness/rules.json` not triggering that rule the moment it is added.
 
-**73 cases over the cost ledger**: usage summed across every request rather than
+**51 cases over the cost ledger**: usage summed across every request rather than
 the last, a final response that reaches the transcript after the hook has started
 still being counted, a streamed response counted once, a re-stopped agent's snapshot
 superseding rather than adding, the hook exiting 0 on every malformed input while
-recording an unreadable transcript as `null` rather than zero, per-category
-pricing, entries from a pre-0.10.0 `state.json` kept out of token totals, and the budget
-caps with the hook that enforces them.
+recording an unreadable transcript as `null` rather than zero, and entries from a
+pre-0.10.0 `state.json` kept out of token totals.
 
 These eleven are tested and the prompts are not, because these eleven fail
 *silently* — the last one is the exception that checks the prompts, for the one
