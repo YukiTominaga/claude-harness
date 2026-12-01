@@ -75,9 +75,13 @@ when `build-notes.md` is absent; when both exist, the legacy file is ignored.
 `scripts/returned_files.py notes-path <round dir>` applies that rule. The guard
 protects both names alike.
 
-Sprint and final-round directories are zero-padded two-digit. In `useSprints: false`
-mode `sprints/` stays empty: the run is planner → one long build → `final/01`,
-`final/02`, … one directory per build-and-QA round.
+Sprint and final-round directories are zero-padded two-digit. `final/` holds one
+directory per round of the end-of-run assessment: `final/01`, `final/02`, …
+
+A run started before 0.19.0 with `harness.useSprints: false` has an empty
+`sprints/`: one generator built the whole spec and `final/01` holds that build's
+notes. That mode no longer exists; `/crystal-harness:build` says how such a run
+is continued.
 
 **Every run ends with a passing `final/NN`, or it is not finished.** Sprint verdicts
 grade increments against contracts the generator helped write. Only the final
@@ -158,7 +162,7 @@ JSON Schema (draft 2020-12):
     "currentRound": {
       "type": ["integer", "null"],
       "minimum": 1,
-      "description": "the round the next agent works in. In a sprint: that sprint's revisions + 1. In the final assessment: the NN of the final/NN directory the next agent writes into. null before any round exists (init, planning, contracting, and the single build of useSprints: false). Set it in the same edit as phase — the ledger hook stamps every entry with it."
+      "description": "the round the next agent works in. In a sprint: that sprint's revisions + 1. In the final assessment: the NN of the final/NN directory the next agent writes into. null before any round exists (init, planning, contracting). Set it in the same edit as phase — the ledger hook stamps every entry with it."
     },
     "sprints": {
       "type": "array",
@@ -321,9 +325,9 @@ contracted, `rules.py carry` writes every issue that is not `resolved` and was n
 raised by that sprint to `sprints/NN/known-issues.json`. The contract must say of
 each whether the sprint takes it, naming the criteria that cover it, or leaves it;
 `validate_contract.py --known-issues` enforces that, and the `sprint-contract`
-skill has the format. An issue that is left is handed to the sprint after. There is
-no such point in `useSprints: false` mode, which has no contract: there the list
-`rules.py issues` prints is the record of what the run knew about and did not fix.
+skill has the format. An issue that is left is handed to the sprint after. One
+that is still left when the last sprint ends stays in the list `rules.py issues`
+prints: the record of what the run knew about and did not fix.
 
 Lines written before 0.17.0 have no round line beside them. They are still read —
 rounds are taken from the issues they raised — but a round that raised nothing left

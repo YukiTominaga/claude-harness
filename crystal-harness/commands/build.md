@@ -1,6 +1,5 @@
 ---
 description: Run the harness build loop — sprint contracts, implementation, context resets, evaluation, revision, and the end-of-run final assessment — until the spec is built or the loop escalates to you.
-argument-hint: "[max-sprints]"
 allowed-tools: Read, Write, Bash, Glob, Grep, Skill, Agent, Workflow
 ---
 
@@ -14,8 +13,6 @@ Read the `crystal-harness:harness-protocol` skill before touching any file.
 
 Require `.harness/config.json` and `.harness/spec.md`. If `spec.md` is missing, stop
 and point at `/crystal-harness:plan`.
-
-`$1`, if given, overrides `harness.maxSprints` for this invocation only.
 
 ### Clearing a block
 
@@ -71,25 +68,6 @@ when the agent finishes (see `harness-protocol`). Two things are still yours:
 This is not bookkeeping. The recurring judgement this harness exists to support is
 *is this component still worth its cost*, and the ledger is the only place that
 question can be answered from evidence rather than impression.
-
-## The budget
-
-`harness.maxRunTokens` and `harness.maxRunCostUsd` cap what the run may spend on
-agents. Before **every** spawn — an agent or the `evaluate` workflow — run
-
-```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py" budget
-```
-
-Exit 0: carry on. Exit 3 (a cap is reached) or exit 1 with `BUDGET NOT
-ENFORCEABLE` (a cost cap is set but there are no rates to price tokens by): stop,
-set `phase: "blocked"` with the printed lines as `blockedReason`, journal it, and
-ask the human. Do not finish "just this round" first.
-
-A `PreToolUse` hook enforces the same check: once a cap is reached it denies
-starting any harness agent or the `evaluate` workflow. If you see that denial you
-skipped the check above; do what it says. Only the human raising or removing the
-cap in `config.json` lets the run continue — never edit the cap yourself.
 
 ## A file an agent handed back
 
@@ -381,10 +359,9 @@ with `parallelEvaluation: false` — is the evidence for keeping it on.
 
 ## Team build
 
-When `harness.teamBuild` is `true`, the **first build** of a round — step 3
-"Implement" of a sprint, or the single build of `useSprints: false` — is this
-procedure. Revisions after a failed QA round are not: those stay with one
-generator, because they work a short list of blocking issues.
+When `harness.teamBuild` is `true`, the **first build** of a sprint — step 3
+"Implement" — is this procedure. Revisions after a failed QA round are not: those
+stay with one generator, because they work a short list of blocking issues.
 
 A team build needs agent teams, which are experimental and off by default, and an
 interactive session. Check first:
@@ -399,10 +376,8 @@ and do the normal build step. Never treat that as an error.
 
 1. **Split.** Set `phase: "building"` (and `currentRound` as the build step says).
    Spawn a fresh `harness-generator` **without a `name`**, in the **splitting**
-   phase, with `config.json`, `spec.md`, the contract if there is one, and the
-   round directory. It writes `<round dir>/split.json` and no code. The round
-   directory is `.harness/sprints/NN` in a sprint and `.harness/final/01` for the
-   single build of `useSprints: false`.
+   phase, with `config.json`, `spec.md`, the contract, and the round directory
+   `.harness/sprints/NN`. It writes `<round dir>/split.json` and no code.
 2. **Validate**:
 
    ```
@@ -468,32 +443,33 @@ and do the normal build step. Never treat that as an error.
 Builders are teammates, so they are not reused: a later round's build, if it is a
 team build, starts from a new split plan and new builders.
 
-## Mode selection
+## Without an evaluator
 
-Read `harness.useSprints`.
+If `harness.useEvaluator` is `false`, run generation only: each sprint is
+contracted — checked by `validate_contract.py`, reviewed by nobody — and built,
+the generator writes `build-notes.md`, no sprint is marked `passed`, and no final
+assessment runs. Tell the human plainly that nothing was verified. Never let the
+generator's notes stand in for a verdict.
 
-- `true` → the sprint loop, then the final assessment.
-- `false` → **v2 mode**: skip contracting and sprints entirely. Planner output goes
-  straight to one `harness-generator` that builds the whole thing in a single
-  coherent session, committing continuously — or, when `harness.teamBuild` is
-  `true`, to a team build ("Team build" above), whose `build-notes.md` lands in
-  `.harness/final/01/`. Then run the final assessment loop
-  below. Build round 2 revises against round 1's blocking issues, and so on. For
-  the single build set `phase: "building"` with `currentSprint: null` and
-  `currentRound: null` before spawning — it precedes the first round. This
-  mode exists because the sprint construct is the first thing to become unnecessary
-  as models sustain longer coherent sessions — with a capable enough model the
-  decomposition buys nothing and costs a contract negotiation per sprint.
+## A run started before 0.19.0
 
-If `harness.useEvaluator` is `false`, run generation only — the generator writes
-`build-notes.md` — and tell the human plainly that nothing was verified and nothing
-is marked passed. Never let the generator's notes stand in for a verdict.
+Until 0.19.0 a run could be built without sprints (`harness.useSprints: false`):
+one generator built the whole spec, and the final assessment did all the grading.
+That mode is gone, and `useSprints`, `maxSprints`, `maxRunTokens`,
+`maxRunCostUsd` and `costPerMTokUsd` in an existing `config.json` are ignored. A
+run that was built that way is recognisable from `state.json`: `sprints` is empty
+while `finalRounds` is not, or while the phase is `final-qa` or `final-building`.
+Do not start a sprint loop over a spec that is already built — continue with the
+final assessment. If the phase is `building` with `currentSprint: null`, the
+single build was interrupted: stop and ask the human whether to assess what
+exists or to start the sprint loop from the spec.
 
 ## The sprint loop
 
-Repeat until the feature ordering in `spec.md` is exhausted, `maxSprints` is reached,
-or you escalate. Then go to the final assessment — reaching the end of the feature
-ordering is **not** the end of the run.
+Repeat until the feature ordering in `spec.md` is exhausted or you escalate. Then
+go to the final assessment — reaching the end of the feature ordering is **not**
+the end of the run. Nothing caps the number of sprints: the spec decides how many
+there are.
 
 ### 1. Contract
 
@@ -690,12 +666,9 @@ whenever any of these holds:
   round's file has already been overwritten. A `headless` verdict is **not** a
   degraded one and never counts toward this rule: nothing is broken when nobody
   asked for a browser.
-- `maxSprints` reached — note this stops the sprint loop, and ask whether to run the
-  final assessment on what exists.
 - The generator reports a blocking issue it could not reproduce twice in a row —
   or once, when the verdict already marked that issue `not_reproduced`. Two
   independent failures to reproduce mean the report, not the code, needs a human.
-- `ledger.py budget` exits 3 or 1 (see "The budget").
 
 When you escalate, print: the sprint, the six scores per round,
 the blocking issues in order with their repro steps and causes, what was tried across
@@ -709,19 +682,21 @@ increments against contracts the generator helped write. Only this pass asks whe
 the product `spec.md` described actually exists, and it is where a build of ten
 passing sprints is found to be a collection of facades.
 
-Run it after the sprint loop ends for any reason other than an unresolved block, and
-in v2 mode immediately after the single build.
+Run it after the sprint loop ends for any reason other than an unresolved block.
 
 For round `NN` starting at 01:
 
 1. Set `phase: "final-qa"` and `currentRound` to `NN`. Write the handoff and journal
    the transition.
 2. Run the codex review step against this round's diff, writing
-   `.harness/final/NN/codex-review.md`. On round 01 in v2 mode the base is the
-   commit the single build started from; on later rounds it is the previous
-   round's `commit`. Then run the test-changes step against the same base,
-   writing `.harness/final/NN/test-changes.json`, and `rules.py match`, writing
-   `.harness/final/NN/rules-to-check.json`.
+   `.harness/final/NN/codex-review.md`. On round 01 the base is the last sprint's
+   `commit`; on later rounds it is the previous round's `commit`. Then run the
+   test-changes step against the same base, writing
+   `.harness/final/NN/test-changes.json`, and `rules.py match`, writing
+   `.harness/final/NN/rules-to-check.json`. If nothing outside `.harness/` changed
+   since that base — the usual case on round 01, where every diff was already
+   examined in its own sprint — skip all three for this round: there is nothing
+   for them to examine.
 3. If `harness.parallelEvaluation` is `true`, run "Parallel evaluation" above for
    `.harness/final/NN/` and go to step 4. Otherwise spawn a **fresh
    `harness-evaluator`** with `config.json`, `spec.md`, the running

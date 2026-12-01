@@ -203,8 +203,7 @@ recurred.
 
 Write `build-notes.md` in the round directory when you finish building or
 revising — `.harness/sprints/NN/build-notes.md` in a sprint,
-`.harness/final/NN/build-notes.md` in a final round and in the single build of
-`useSprints: false`:
+`.harness/final/NN/build-notes.md` in a final round:
 
 ```markdown
 # Sprint NN report — <build | revision n>

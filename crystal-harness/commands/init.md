@@ -73,7 +73,6 @@ The `harness` block, with these defaults, is part of what you show:
 {
   "harness": {
     "useEvaluator": true,
-    "useSprints": false,
     "contextReset": true,
     "browserVerification": false,
     "codexReview": "auto",
@@ -82,13 +81,9 @@ The `harness` block, with these defaults, is part of what you show:
     "teamBuild": false,
     "maxBuilders": 3,
     "diagnoseRecurringIssues": false,
-    "maxSprints": 50,
     "maxRevisionsPerSprint": 5,
     "maxAcceptanceCriteria": 20,
-    "maxFinalQaRounds": 5,
-    "maxRunTokens": null,
-    "maxRunCostUsd": null,
-    "costPerMTokUsd": null
+    "maxFinalQaRounds": 5
   }
 }
 ```
@@ -118,12 +113,6 @@ tries again: eight investigators gather evidence, argue three competing causes
 apart, try to break each, and test what survives. It is the most expensive single
 step in the harness and it runs only on an issue that has already cost a revision.
 
-`maxRunTokens` and `maxRunCostUsd` cap what the run may spend on agents, as counted
-by the ledger. Both default to `null` (no cap). When either is reached the loop
-stops and asks, and a hook refuses to start another harness agent until the human
-raises it. `maxRunCostUsd` needs `costPerMTokUsd` to be set — a cost cap with no
-prices is reported as unenforceable and stops the run, rather than being ignored.
-
 `browserVerification` defaults to `false`. Driving the app through Playwright is
 the single most expensive thing a QA round does, and most rounds do not need it:
 the API, the datastore and the project's own tests catch the defects that make a
@@ -145,34 +134,11 @@ makes a missing codex an error the human hears about; `false` never runs it. The
 review is recorded as `codex-review.md` in the round directory and read by the
 evaluator as one input to Code quality — it never decides a verdict.
 
-`useSprints` defaults to `false` (v2 mode) because `harness-generator` and
-`harness-evaluator` are pinned to `claude-opus-5-5` regardless of this config — a
-model capable enough that per-sprint decomposition is measured overhead, not a
-safety net it needs. Set it to `true` if the human wants the smaller,
-reviewed-as-you-go increments instead — a larger or more tightly-coupled spec than
-a single Opus 5.5 session comfortably holds is the signal to do that, and there is no
-way to detect that signal automatically, so ask if scope looks large.
-
-`maxFinalQaRounds` defaults to 5, not 3, specifically because `useSprints: false`
-moves defect-catching from many small per-sprint checks to fewer large end-of-run
-ones — the round budget needs more room to converge without the early safety net.
-
-`costPerMTokUsd` is optional. Set it and `/crystal-harness:status` will convert the ledger's
-token counts into an estimated-USD column, which is what makes "is the evaluator
-worth its cost on this project" answerable with a number. Left `null`, the ledger
-still records tokens and wall time.
-
-Prefer the per-category form, in USD per million tokens, with the prices the human
-gives you for the model the agents run on — never fill them in from memory:
-
-```json
-"costPerMTokUsd": { "input": 0, "output": 0, "cacheWrite": 0, "cacheRead": 0 }
-```
-
-The ledger counts every request an agent made, and in a long session most of those
-tokens are cache reads, which are priced far below fresh input. A single number is
-still accepted and is applied to every token alike, which overstates a
-cache-heavy run badly; say so if the human chooses it.
+Nothing caps the number of sprints or what the run may spend: the spec decides how
+many sprints there are, and the loop stops only on the stopping rules in
+`/crystal-harness:build` — revisions exhausted, an issue that keeps coming back, a
+final assessment that does not converge. The ledger still records every agent's
+tokens and wall time, and `/crystal-harness:status` prints them.
 
 ## 3. Write the run state
 
