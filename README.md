@@ -50,6 +50,7 @@ flowchart TB
         tc["test_changes.py"]
         tb["team_build.py<br/>(also a PreToolUse hook)"]
         rl["rules.py"]
+        bl["backlog.py"]
         led["ledger.py<br/>(SubagentStop hook)"]
         guard["guard_harness_artifacts.py<br/>(PreToolUse hook)"]
         inject["inject_harness_context.py<br/>(SessionStart hook)"]
@@ -60,9 +61,9 @@ flowchart TB
         codex["codex plugin<br/>openai/codex-plugin-cc — optional<br/>non-Claude model, via codex_review.py"]
     end
 
-    human -- "approves config, spec;<br/>clears blocks" --> orch
+    human -- "approves config, spec,<br/>backlog items; clears blocks" --> orch
     orch -- spawns --> planner & gen & evalr
-    orch -- runs --> vc & vv & mv & tc & tb & rl
+    orch -- runs --> vc & vv & mv & tc & tb & rl & bl
     orch -- "runs codex_review.py" --> codex
     evalr -- "drives the UI<br/>(browserVerification: true)" --> pw
     guard -. "blocks writes outside<br/>each agent's lane" .-> gen & evalr
@@ -72,9 +73,9 @@ flowchart TB
 | Role | Runs on | Tools | Writes | Never |
 | --- | --- | --- | --- | --- |
 | **Orchestrator** | The main session (not pinned) | `Agent`, `Read`, `Write`, `Bash`, … | `state.json`, `handoff.md`, `journal.md`, git commits of artifacts | writes app code, grades, reads or relays `codex-review.md` |
-| **harness-planner** | `claude-opus-5-5`, `high` | Read, Grep, Glob, Write, WebSearch, WebFetch | `spec.md` — and nothing else | scaffolds, installs, writes code |
-| **harness-generator** | `claude-opus-5-5`, `xhigh` | + Edit, Bash, Skill, TodoWrite | `contract.md` (draft / revision), application code + commits, `build-notes.md` | writes `qa.md`, `verdict.json`, `screenshots/`, `codex-review.md`; edits criteria after building |
-| **harness-evaluator** | `claude-opus-5-5`, `high` | Read, Grep, Glob, Write, Bash, Skill, Playwright MCP — **no Edit** | contract review block, `qa.md`, `verdict.json`, `screenshots/` | writes anything outside `.harness/`; writes `codex-review.md` |
+| **harness-planner** | `claude-opus-5-5`, `high` | Read, Grep, Glob, Write, WebSearch, WebFetch | `spec.md` — at planning, and again when approved backlog items are written into it — and nothing else | scaffolds, installs, writes code |
+| **harness-generator** | `claude-opus-5-5`, `xhigh` | + Edit, Bash, Skill, TodoWrite | `contract.md` (draft / revision), application code + commits, `build-notes.md`, `proposals/generator.json` (gaps in the spec) | writes `qa.md`, `verdict.json`, `screenshots/`, `codex-review.md`, the backlog; edits criteria after building |
+| **harness-evaluator** | `claude-opus-5-5`, `high` | Read, Grep, Glob, Write, Bash, Skill, Playwright MCP — **no Edit** | contract review block, `qa.md`, `verdict.json`, `screenshots/`, `proposals/evaluator.json` (gaps in the spec) | writes anything outside `.harness/`; writes `codex-review.md` or the backlog |
 | **codex review** | Codex CLI's own configured model (this plugin does not choose it) | — | `codex-review.md`, via `codex_review.py` | gates a round — it is evidence, not a verdict |
 
 Skills each role loads: `harness-protocol` (everyone who touches `.harness/`),
@@ -113,7 +114,9 @@ flowchart LR
 ```
 
 The whole run: a contract is negotiated before each sprint's build, the loop above
-runs per sprint, and a final assessment over the whole spec ends the run:
+runs per sprint, and a final assessment over the whole spec ends the run — unless
+approved backlog items are waiting, in which case the spec grows and the run goes
+back to sprints:
 
 ```mermaid
 flowchart LR
@@ -128,7 +131,8 @@ flowchart LR
     loop -- "pass, next sprint" --> g1
     loop -- "feature ordering done" --> final["final assessment<br/>evaluator derives SPEC-n from spec.md"]
     final -- "fail → fix blocking issues,<br/>re-assess" --> final
-    final -- "pass" --> done(["phase: done"])
+    final -- "pass, approved backlog items:<br/>planner amends" --> spec
+    final -- "pass, nothing<br/>approved waiting" --> done(["phase: done"])
 ```
 
 Two more pieces sit beside the loop. A fourth agent, `harness-investigator`, is
@@ -136,6 +140,15 @@ used only by the optional `diagnose` workflow, which works out why a blocking is
 came back before the generator tries again. And `rules.py` keeps what the project's
 evaluators have learned — an issue log, and human-approved rules that later rounds
 are checked against.
+
+A third is the **backlog**, for what the spec did not cover: a requirement you add
+with `/crystal-harness:backlog` during a run or after it is done, or a gap in the
+spec that an agent proposes while building or grading. An agent's proposal reaches
+the spec only if you approve it — an agent that could add to its own spec would be
+setting its own target. The planner writes approved items into `spec.md` at a
+sprint boundary, `backlog.py` checks that the spec names each one, and later
+sprints build them before the product is assessed again. The sprint under way is
+never changed.
 
 With `teamBuild: true` the single generator of a sprint's first build becomes up
 to three `builder-<name>` teammates working at once, each confined by the guard to
@@ -155,6 +168,7 @@ the rest of the loop is unchanged.
 | --- | --- | --- | --- |
 | Commands, URLs, database | Orchestrator (`init`) detects, **human confirms** | `package.json`, lockfiles, framework and ORM configs | `config.json`; ambiguity is a question, never a guess |
 | What the product covers | harness-planner, **human approves** | the idea and the domain | `spec.md`: surfaces, feature ordering, non-goals, open questions |
+| What enters the spec after planning | **Human** (`/crystal-harness:backlog`); harness-planner writes it in | the human's own requirement, or an agent's proposal with its evidence | backlog item approved or rejected; an approved one is in `spec.md` before the next sprint is contracted, and `backlog.py` checks the spec names it |
 | Is the contract well-formed | `validate_contract.py` | criterion cap, scope size, unique ids | ok / one revision / escalate |
 | Is the contract testable and worth building | harness-evaluator | the `sprint-contract` five review questions | `accepted` · `accepted-with-amendments` · `changes-requested` |
 | How to implement | harness-generator | contract or spec, previous blocking issues | code, commits, `build-notes.md` (complete / partial / not attempted) |
