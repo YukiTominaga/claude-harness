@@ -41,6 +41,9 @@ ORCHESTRATOR_LEAVES = (
     # The project's learned rules and the issue log they are drawn from. A
     # generator that can edit them can delete the rule that would catch it.
     "rules.json", "issues.jsonl",
+    # What the product should also do, and the human's decisions on it. An agent
+    # that could write here could approve its own proposal.
+    "backlog.jsonl",
 )
 # A team build runs several generators at once as agent-team teammates. Hooks see
 # a teammate under the NAME the lead gave it, not its agent type, so a builder is
@@ -82,7 +85,18 @@ RULES_TO_CHECK_LEAF = "rules-to-check.json"
 # this list, so a generator that could edit it could drop the issue it would
 # rather not account for.
 KNOWN_ISSUES_LEAF = "known-issues.json"
-COMMISSIONED_LEAVES = (CODEX_REVIEW_LEAF, TEST_CHANGES_LEAF, RULES_TO_CHECK_LEAF, KNOWN_ISSUES_LEAF)
+# The approved backlog items handed to the planner before a sprint is contracted
+# (scripts/backlog.py pending). It is the human's decisions, written down; an
+# agent that could edit it could put an item into the spec nobody approved.
+BACKLOG_ITEMS_LEAF = "backlog-items.json"
+COMMISSIONED_LEAVES = (CODEX_REVIEW_LEAF, TEST_CHANGES_LEAF, RULES_TO_CHECK_LEAF, KNOWN_ISSUES_LEAF, BACKLOG_ITEMS_LEAF)
+# <round dir>/proposals/ is where an agent says the spec is missing something.
+# One file per author — generator.json, evaluator.json, evaluator-<lens>.json —
+# and each may write only its own, so no agent can speak in another's name.
+# scripts/backlog.py reads them; a human decides.
+PROPOSALS_LEAF = "proposals"
+GENERATOR_PROPOSALS = "generator.json"
+EVALUATOR_PROPOSALS = re.compile(r"^evaluator(-[a-z0-9]+)?\.json$")
 # The generator's notes. Until 0.16.0 they were report.md, which Claude Code's
 # Write tool refuses to any subagent (it rejects /^(REPORT|SUMMARY|FINDINGS|
 # ANALYSIS).*\.md$/i before hooks run). A round directory from an older run can
@@ -196,7 +210,7 @@ def is_verdict_artifact(parts):
 
 
 def is_commissioned(parts):
-    """.harness/{sprints,final}/NN/{codex-review.md,test-changes.json,rules-to-check.json,known-issues.json}"""
+    """.harness/{sprints,final}/NN/{codex-review.md,test-changes.json,rules-to-check.json,known-issues.json,backlog-items.json}"""
     return (
         len(parts) == 4
         and parts[0] == ".harness"
@@ -215,6 +229,16 @@ def is_orchestrator_file(parts):
     return len(parts) == 2 and parts[0] == ".harness" and parts[1] in ORCHESTRATOR_LEAVES
 
 
+def is_proposal(parts):
+    """.harness/{sprints,final}/NN/proposals[/...]"""
+    return (
+        len(parts) >= 4
+        and parts[0] == ".harness"
+        and parts[1] in ("sprints", "final")
+        and parts[3] == PROPOSALS_LEAF
+    )
+
+
 def evaluator_may_write(parts):
     """The evaluator's writable surface, per the ownership table.
 
@@ -223,11 +247,14 @@ def evaluator_may_write(parts):
       review block it appends to contract.md, but never the generator's notes
       (build-notes.md, or the legacy report.md), and never codex-review.md,
       which is an independent review it is supposed to weigh, not edit.
+      Under proposals/ it writes its own file and no other.
     """
     if not parts or parts[0] != ".harness":
         return False
     if len(parts) >= 3 and parts[1] == "artifacts":
         return True
+    if is_proposal(parts):
+        return len(parts) == 5 and bool(EVALUATOR_PROPOSALS.match(parts[4]))
     if len(parts) >= 4 and parts[1] in ("sprints", "final"):
         return parts[3] not in EVALUATOR_READ_ONLY_LEAVES
     return False
@@ -288,6 +315,12 @@ def main():
                     "orchestrating command commissions it as independent evidence "
                     "about your diff; read it with Read if you need it."
                 )
+        if "backlog.jsonl" in lowered or (".harness" in lowered and f"{PROPOSALS_LEAF}/evaluator" in lowered):
+            deny(
+                "harness-generator may not touch the backlog or another agent's proposals through "
+                "the shell. To say the spec is missing something, write your own "
+                f"<round dir>/{PROPOSALS_LEAF}/{GENERATOR_PROPOSALS} with Write; a human decides on it."
+            )
         if ".harness" in lowered and f"{CAPTURES_LEAF}/" in lowered:
             deny(
                 "harness-generator may not touch .harness/captures/ through the shell. It holds "
@@ -341,6 +374,11 @@ def main():
                 "it yourself would make that evidence your own. Read it if you "
                 "are revising."
             )
+        if is_proposal(parts) and not (len(parts) == 5 and parts[4] == GENERATOR_PROPOSALS):
+            deny(
+                f"harness-generator may not write {rel}. Under {PROPOSALS_LEAF}/ the generator writes one "
+                f"file, {GENERATOR_PROPOSALS}; the others are the evaluator's."
+            )
         if is_diagnosis(parts) or (len(parts) == 4 and parts[0] == ".harness" and parts[3] == DIAGNOSIS_LEAF):
             deny(
                 f"harness-generator may not write {rel}. A diagnosis is what the investigators "
@@ -350,7 +388,9 @@ def main():
             deny(
                 f"harness-generator may not write {rel}. The orchestrating command "
                 "owns the run state (state.json, handoff.md, journal.md, config.json, "
-                "spec.md) and a hook owns ledger.jsonl. Report what you did in build-notes.md and let the caller record it."
+                "spec.md), a hook owns ledger.jsonl, and scripts own the issue log, the rules and "
+                "the backlog. Report what you did in build-notes.md and let the caller record it; "
+                f"if the spec is missing something, say so in <round dir>/{PROPOSALS_LEAF}/{GENERATOR_PROPOSALS}."
             )
         if is_capture(parts):
             deny(
@@ -404,7 +444,8 @@ def main():
         deny(
             f"harness-evaluator may not write {rel}. The evaluator writes only its "
             "round artifacts under .harness/sprints/NN/ or .harness/final/NN/ "
-            "(qa.md, verdict.json, screenshots, lenses/, the contract review block) and "
+            "(qa.md, verdict.json, screenshots, lenses/, the contract review block, its own "
+            f"{PROPOSALS_LEAF}/evaluator.json or {PROPOSALS_LEAF}/evaluator-<lens>.json) and "
             ".harness/artifacts/. It does not edit what it grades and does not "
             "write the generator's notes (build-notes.md, or the legacy report.md), codex-review.md, "
             "test-changes.json, or the run state. Record defects as blocking issues in qa.md instead."

@@ -13,6 +13,13 @@ exist — if it does not, stop and tell the human to run
 `/crystal-harness:init` first. Do not initialize on their behalf; init needs
 their confirmation of the detected commands.
 
+**This command plans a run that has not started building.** If `state.json`
+already has an entry in `sprints` or in `finalRounds`, stop: re-planning would send
+the run back to sprint 1 over a product that is partly built. Tell the human that
+something the spec does not cover is added with `/crystal-harness:backlog <what
+the product should also do>` — it is written into the spec before the next sprint
+— and that a wholesale change of direction is their own edit to `spec.md`.
+
 ## Procedure
 
 1. If `$ARGUMENTS` is empty, ask for the idea and stop.

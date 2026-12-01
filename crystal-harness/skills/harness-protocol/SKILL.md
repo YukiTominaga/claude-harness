@@ -24,12 +24,14 @@ A fresh agent reading complete files does not.
 ├── split.json           # the ACTIVE split plan, only while a team build is running
 ├── issues.jsonl         # every issue every validated verdict raised, and every round, appended by a script
 ├── rules.json           # project rules the human approved, from defects that came back
+├── backlog.jsonl        # what the product should also do, found after the spec was written
 ├── handoff.md           # rolling context-reset handoff artifact
 ├── journal.md           # append-only log of decisions and events
 ├── artifacts/           # Playwright MCP scratch output, browser mode only (gitignored)
 ├── captures/            # final responses that handed back a file the agent could not write
 ├── sprints/
 │   └── 01/
+│       ├── backlog-items.json # approved backlog items the planner writes into spec.md before this sprint
 │       ├── known-issues.json # earlier issues nobody has shown fixed, handed to this sprint's contract
 │       ├── contract.md      # generator proposes, evaluator accepts
 │       ├── build-notes.md   # generator's notes: what is complete / partial + self-check
@@ -38,6 +40,7 @@ A fresh agent reading complete files does not.
 │       ├── codex-review.md  # independent review of the diff, orchestrator-owned
 │       ├── test-changes.json # what the round did to the tests, orchestrator-owned
 │       ├── rules-to-check.json # the project rules this round's diff triggers
+│       ├── proposals/       # gaps in the spec an agent ran into: generator.json, evaluator.json, evaluator-<lens>.json
 │       ├── diagnosis/       # diagnose workflow only: one directory per recurring issue
 │       ├── lenses/          # parallel evaluation only: one verdict per lens
 │       │   ├── api.json, api.md, tests.json, …
@@ -52,6 +55,7 @@ A fresh agent reading complete files does not.
         ├── build-notes.md   # generator's notes for this round's fixes
         ├── codex-review.md
         ├── test-changes.json
+        ├── proposals/
         ├── lenses/
         └── screenshots/
 ```
@@ -76,7 +80,9 @@ when `build-notes.md` is absent; when both exist, the legacy file is ignored.
 protects both names alike.
 
 Sprint and final-round directories are zero-padded two-digit. `final/` holds one
-directory per round of the end-of-run assessment: `final/01`, `final/02`, …
+directory per round of a final assessment: `final/01`, `final/02`, … A run whose
+spec grew from the backlog is assessed again after its new sprints; the directories
+keep counting across assessments.
 
 A run started before 0.19.0 with `harness.useSprints: false` has an empty
 `sprints/`: one generator built the whole spec and `final/01` holds that build's
@@ -92,7 +98,11 @@ assessment asks whether the product `spec.md` described actually exists.
 | Path | Written by | Read by |
 | --- | --- | --- |
 | `config.json` | `/crystal-harness:init`, the human | everyone |
-| `spec.md` | planner | generator, evaluator |
+| `spec.md` | planner — at planning, and again when it writes approved backlog items in | generator, evaluator |
+| `backlog.jsonl` | `scripts/backlog.py` (`add` and `decide` run by `/crystal-harness:backlog` on the human's word; `collect` and `specified` run by the orchestrating command) | `/crystal-harness:backlog`, `/crystal-harness:status` (via `backlog.py list`) |
+| `sprints/NN/backlog-items.json` | the orchestrating command (via `scripts/backlog.py pending`) | planner (read-only), `backlog.py specified` |
+| `*/proposals/generator.json` | generator, and nobody else | `backlog.py collect` |
+| `*/proposals/evaluator.json`, `*/proposals/evaluator-<lens>.json` | **evaluator only** — a lens writes the file named for it | `backlog.py collect` |
 | `sprints/NN/contract.md` | generator (proposal), evaluator (review block) | both |
 | `sprints/NN/build-notes.md`, `final/NN/build-notes.md` (and the legacy `report.md`, read only when `build-notes.md` is absent) | generator — or, in a team build, `scripts/team_build.py report`, joining the builders' own | evaluator |
 | `*/split.json` (in a round directory) | generator, in the splitting phase only | `team_build.py`, the orchestrating command |
@@ -135,8 +145,10 @@ name rather than its agent type, so a second hook guarantees the name means what
 the guard takes it to mean: only a `harness-generator` listed in the active plan
 may be named `builder-<name>`, and a `harness-evaluator` may not be named at all.
 
-`codex-review.md`, `test-changes.json`, `rules-to-check.json` and
-`known-issues.json` are blocked for **both** of them. The first two are
+`codex-review.md`, `test-changes.json`, `rules-to-check.json`,
+`known-issues.json` and `backlog-items.json` are blocked for **both** of them, and
+so is `backlog.jsonl`. Under `proposals/` each may write its own file and not the
+other's. The first two are
 evidence about the generator's diff, commissioned before the evaluator exists. A
 generator that can write one manufactures its own second opinion, or its own report
 on the tests it deleted; an evaluator that can write one edits the evidence it is
@@ -162,7 +174,7 @@ JSON Schema (draft 2020-12):
     "currentRound": {
       "type": ["integer", "null"],
       "minimum": 1,
-      "description": "the round the next agent works in. In a sprint: that sprint's revisions + 1. In the final assessment: the NN of the final/NN directory the next agent writes into. null before any round exists (init, planning, contracting). Set it in the same edit as phase — the ledger hook stamps every entry with it."
+      "description": "the round the next agent works in. In a sprint: that sprint's revisions + 1. In the final assessment: the NN of the final/NN directory the next agent writes into. null before any round exists (init, planning — including the planner amending the spec from the backlog before a sprint — and contracting). Set it in the same edit as phase — the ledger hook stamps every entry with it."
     },
     "sprints": {
       "type": "array",
@@ -210,6 +222,7 @@ JSON Schema (draft 2020-12):
           "verificationMode": { "enum": ["browser", "headless", "degraded", null], "description": "copied from that round's environment.verificationMode. Without it a score trend silently mixes modes, and the two-consecutive-degraded stopping rule has nothing to read." },
           "scores": { "type": ["object", "null"], "description": "the six dimension scores from that round's verdict.json" },
           "blockingCount": { "type": ["integer", "null"], "minimum": 0 },
+          "assessment": { "type": "integer", "minimum": 1, "description": "finalRounds only: which final assessment the round belongs to. 1 for the rounds that follow the first sprint loop, one more each time the run returns from a sprint loop that built backlog items. Absent means 1. maxFinalQaRounds counts the rounds of one assessment." },
           "commit": { "type": ["string", "null"] }
         }
       }
@@ -301,11 +314,14 @@ verdict `scripts/rules.py record` appends to `.harness/issues.jsonl`:
   contract took whose named criteria all pass in this verdict.
 
 **An issue id identifies a defect within one scope: the rounds of one sprint, or the
-rounds of the final assessment.** An evaluator reuses an id only for a defect that
+rounds of one final assessment.** An evaluator reuses an id only for a defect that
 survived from the round before it, and it never reads another sprint's verdict, so
 the same id in two sprints is two issues. Outside its own verdict an issue is named
 with its scope — `sprint-02/B-1`, `final/B-api-1` — and every reader of the log keys
-on both.
+on both. A second assessment, after backlog items were built, is a scope of its
+own: its issues are `final-2/B-1`. `rules.py record` works out which assessment a
+final round belongs to from the order of the log — a final round recorded after a
+sprint starts a new one — and stamps it on the lines it writes.
 
 `rules.py issues` derives what became of each issue; nothing stores a status, so
 none can go stale:
@@ -332,6 +348,53 @@ prints: the record of what the run knew about and did not fix.
 Lines written before 0.17.0 have no round line beside them. They are still read —
 rounds are taken from the issues they raised — but a round that raised nothing left
 no trace then, and `rules.py issues` says so when it meets one.
+
+## `backlog.jsonl` — what the spec does not say yet
+
+`spec.md` is written before any code exists. Two kinds of thing turn up afterwards
+that it does not cover, and neither is a defect: a requirement the human thinks of
+while the run is under way or after it is done, and a gap an agent runs into — the
+spec is silent on something the work had to decide, or contradicts itself.
+`.harness/backlog.jsonl` holds both, kept by `scripts/backlog.py`:
+
+- one line per item (`"kind": "item"`) — its id (`BL-n`), who raised it, its text,
+  and for an agent's proposal the evidence (`why`) and what the agent did meanwhile
+  (`assumption`);
+- one line per human decision (`"kind": "decision"`), approving or rejecting;
+- one line (`"kind": "specified"`) each time the planner wrote items into the spec.
+
+`backlog.py list` derives where each item stands; as with issues, nothing stores a
+status:
+
+| Status | Meaning |
+| --- | --- |
+| `proposed` | An agent raised it and no human has decided. Nothing happens to it. |
+| `approved` | A human asked for it, or approved an agent's proposal. It is not in `spec.md` yet. |
+| `specified` | The planner wrote it into `spec.md`, which names it by id. The sprint loop and the final assessment own it from here. |
+| `rejected` | A human said no, or withdrew an item of their own. |
+
+How an item gets in, by who raised it:
+
+- **The human** runs `/crystal-harness:backlog <text>` at any time. The item is
+  approved by being asked for.
+- **An agent** writes `<round dir>/proposals/generator.json`,
+  `proposals/evaluator.json`, or as a lens `proposals/evaluator-<lens>.json`, and
+  carries on with the contract it has. The orchestrating command collects the file
+  after a contract is accepted and after each validated verdict. **A proposal
+  reaches the spec only if a human approves it** in `/crystal-harness:backlog`: an
+  agent that could add to its own spec would be setting its own target.
+
+How an approved item reaches the product: before each sprint is contracted, and
+when a final assessment passes, `backlog.py pending` writes the approved items to
+`sprints/NN/backlog-items.json`; the planner amends `spec.md` from it, adding
+feature-ordering entries that name each item's id; `backlog.py specified` checks
+that every id is in the spec before recording it. The next sprints are then cut
+from the feature ordering as always, and the final assessment grades the spec as
+it now stands. The spec stays the one statement of what the product is — a
+requirement that lived only in a contract would never be assessed.
+
+The sprint under way is never changed: a contract cannot move once it is accepted.
+An item approved mid-sprint waits for the next boundary.
 
 ## `handoff.md` — the load-bearing artifact
 

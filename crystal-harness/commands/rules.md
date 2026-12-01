@@ -24,9 +24,10 @@ says there are none, say so and stop — one occurrence is an anecdote, and a ru
 written from an anecdote is how a checklist fills with noise.
 
 An issue is named with where it was raised — `sprint-02/B-1`, `final/B-api-1` —
-because an id means something only within one sprint's rounds, or within the final
-assessment's: `B-1` in sprint 1 and `B-1` in sprint 2 are two issues, and the script
-never counts one as the other coming back. `rules.py issues` shows what became of
+because an id means something only within one sprint's rounds, or within one final
+assessment's: `B-1` in sprint 1 and `B-1` in sprint 2 are two issues, and so are
+`final/B-1` and the `final-2/B-1` of a later assessment. The script never counts
+one as the other coming back. `rules.py issues` shows what became of
 each, when you need more than the candidates.
 
 ## 2. Draft a rule for each candidate worth one

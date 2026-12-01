@@ -14,6 +14,19 @@ Read the `crystal-harness:harness-protocol` skill before touching any file.
 Require `.harness/config.json` and `.harness/spec.md`. If `spec.md` is missing, stop
 and point at `/crystal-harness:plan`.
 
+### A run that is already done
+
+`phase: "done"` means a final assessment passed. It does not mean nothing is left
+to build: the human may have added to the backlog since. Run step 0 of the sprint
+loop ("Backlog") for the next sprint — the one after the last in `sprints`.
+
+- It hands over nothing → the run is finished. Say so, print the first line of
+  `backlog.py list` (see "The backlog"), and stop. Do not re-run an assessment
+  that already passed.
+- It hands over items → the spec is about to grow. Carry on with the sprint loop
+  from that sprint, and when it ends run the final assessment again, as a **new
+  assessment** (see "The final assessment").
+
 ### Clearing a block
 
 If `state.json` says `phase: "blocked"`, print `blockedReason` in full together with
@@ -254,6 +267,39 @@ lost them, and the human should see that number without asking;
 something to show, say so in one line and point at `/crystal-harness:rules`;
 proposing rules is a separate, human-approved step.
 
+## The backlog
+
+`.harness/backlog.jsonl` holds what the product should also do and `spec.md` does
+not say: requirements the human added with `/crystal-harness:backlog` after
+planning, and gaps in the spec that agents ran into while building or grading.
+`scripts/backlog.py` keeps it. You never write an item, a decision or the file
+yourself, and you never approve anything — a proposal an agent made reaches the
+spec only if the human approved it, and that happens in
+`/crystal-harness:backlog`, not here.
+
+Three mechanical steps are yours:
+
+- **Collect what agents proposed.** An agent that finds the spec silent or
+  contradictory does not build past its contract; it leaves a proposal in
+  `<round dir>/proposals/`. After a sprint's contract is accepted, and after every
+  validated verdict (right after `rules.py record`), run
+
+  ```
+  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/backlog.py" collect <round dir>
+  ```
+
+  It records each new proposal as waiting for a human. Exit 2 means a proposals
+  file was malformed: print its `REJECTED` lines, journal them, and carry on — a
+  proposal that could not be read never blocks a round, and you never repair or
+  retype one. Do not act on a proposal, do not hand one to any agent, and do not
+  stop the run for one: the round goes on against the contract it has.
+- **Write approved items into the spec** before each sprint is contracted — step 0
+  of the sprint loop.
+- **Say what is waiting** when the run ends, done or blocked: print the first line
+  of `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/backlog.py" list`. If any item is
+  waiting for approval, say so in one line and point at `/crystal-harness:backlog`.
+  The human should see that number without asking.
+
 ## Diagnosing a recurring issue
 
 When `harness.diagnoseRecurringIssues` is `true` and a blocking issue's count in
@@ -466,10 +512,59 @@ exists or to start the sprint loop from the spec.
 
 ## The sprint loop
 
-Repeat until the feature ordering in `spec.md` is exhausted or you escalate. Then
-go to the final assessment — reaching the end of the feature ordering is **not**
-the end of the run. Nothing caps the number of sprints: the spec decides how many
-there are.
+Repeat until the feature ordering in `spec.md` is exhausted and step 0 hands over
+nothing, or you escalate. Then go to the final assessment — reaching the end of the
+feature ordering is **not** the end of the run. Nothing caps the number of sprints:
+the spec decides how many there are, and the spec can grow.
+
+### 0. Backlog
+
+Before every sprint — the first one included, and again at the moment the feature
+ordering looks exhausted — ask whether the spec has to grow first. `NN` is the
+sprint that would be contracted next:
+
+```
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/backlog.py" pending --sprint <NN> \
+  --out .harness/sprints/NN/backlog-items.json
+```
+
+It writes the approved items that are not in the spec yet, and writes no file when
+there are none. No file → go on: to the contract, or to the final assessment if
+the feature ordering is exhausted. A file → amend the spec before anything else:
+
+1. Set `phase: "planning"`, `currentSprint` to `NN` and `currentRound: null`, and
+   rewrite `handoff.md` to match, with "Next action" = amend `spec.md` from
+   `backlog-items.json`. A crash here must resume here, not at a contract for a
+   spec that was half amended.
+2. Spawn a **fresh `harness-planner`** in the **amending** phase with the paths to
+   `config.json`, `spec.md` and `backlog-items.json`. Give it nothing else — not
+   your reading of the items, and not what the run has built so far beyond what
+   the files say.
+3. Check that every item made it in:
+
+   ```
+   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/backlog.py" specified \
+     --file .harness/sprints/NN/backlog-items.json
+   ```
+
+   Exit 0 records the items as in the spec. Exit 2 names the items `spec.md` does
+   not mention: send that list, once, to a fresh planner in the amending phase.
+   If the second attempt still exits 2, escalate — set `phase: "blocked"` with the
+   printed lines. Never mark an item yourself and never edit `spec.md`.
+4. Read `git diff -- .harness/spec.md`. You are not reviewing the planner's
+   judgement; you are looking for one thing: a change to a part of the spec no
+   handed item touches. If there is one, name the section in the report block.
+5. Journal which items went in and which feature-ordering entries they became,
+   and commit `spec.md` and `backlog.jsonl`.
+
+**Do not stop for approval here.** The human approved the items; stopping again at
+every sprint boundary would stall an unattended run on a decision already made.
+What they get instead is the report block of the sprint that follows, which names
+the items and anything step 4 found.
+
+The sprint under way is never touched by this. An item approved in the middle of a
+sprint waits for the next boundary: a contract cannot change once it is accepted,
+and a sprint whose target moved cannot be graded.
 
 ### 1. Contract
 
@@ -536,6 +631,10 @@ and set the sprint's `contractRounds`.
 Nothing more is needed to close a known issue the sprint took: `rules.py record`
 reads the contract beside each verdict, and when every criterion named for a taken
 issue passes, it notes in the log that this sprint closed it.
+
+Once the contract is accepted, run `backlog.py collect .harness/sprints/NN` ("The
+backlog"): drafting and reviewing a contract is where a gap in the spec is most
+often noticed.
 
 ### 3. Implement
 
@@ -684,40 +783,62 @@ passing sprints is found to be a collection of facades.
 
 Run it after the sprint loop ends for any reason other than an unresolved block.
 
-For round `NN` starting at 01:
+**An assessment is the run of final rounds that follows one sprint loop.** A run
+whose spec grew from the backlog after an assessment passed goes back to sprints,
+and is then assessed again — a second assessment, by an evaluator that starts from
+the spec as it now stands. Round directories keep counting across assessments
+(`final/04` follows `final/03`), and three things restart with each one:
+
+- its first round is a first evaluation, not a re-check — the evaluator derives
+  `SPEC-n` afresh and is not given the previous assessment's verdict;
+- `maxFinalQaRounds` counts the rounds of this assessment only;
+- `repeatedIssueFingerprints` is cleared when it starts.
+
+Give every entry you append to `finalRounds` its `assessment` number — 1 for the
+first, one more each time the run returns from a sprint loop. `rules.py record`
+files the round's issues under the same number, which it works out from the log.
+
+For round `NN`, starting at 01 or at the directory after the last final round:
 
 1. Set `phase: "final-qa"` and `currentRound` to `NN`. Write the handoff and journal
    the transition.
 2. Run the codex review step against this round's diff, writing
-   `.harness/final/NN/codex-review.md`. On round 01 the base is the last sprint's
-   `commit`; on later rounds it is the previous round's `commit`. Then run the
+   `.harness/final/NN/codex-review.md`. On the first round of an assessment the
+   base is the last sprint's `commit`; on later rounds it is the previous round's
+   `commit`. Then run the
    test-changes step against the same base, writing
    `.harness/final/NN/test-changes.json`, and `rules.py match`, writing
    `.harness/final/NN/rules-to-check.json`. If nothing outside `.harness/` changed
-   since that base — the usual case on round 01, where every diff was already
-   examined in its own sprint — skip all three for this round: there is nothing
-   for them to examine.
+   since that base — the usual case on an assessment's first round, where every
+   diff was already examined in its own sprint — skip all three for this round:
+   there is nothing for them to examine.
 3. If `harness.parallelEvaluation` is `true`, run "Parallel evaluation" above for
    `.harness/final/NN/` and go to step 4. Otherwise spawn a **fresh
    `harness-evaluator`** with `config.json`, `spec.md`, the running
-   app, and `.harness/final/NN/`. On round 01 it derives `SPEC-n` criteria from the
-   spec itself — there is no contract to negotiate, which is the point. On later
-   rounds, tell it this is a **re-check** and give it the previous round's
+   app, and `.harness/final/NN/`. On the first round of an assessment it derives
+   `SPEC-n` criteria from the spec itself — there is no contract to negotiate,
+   which is the point. On later rounds of the same assessment, tell it this is a
+   **re-check** and give it the previous round's
    `.harness/final/NN/verdict.json` and `commit`: it reuses those `SPEC-n` ids,
    re-verifies failed and diff-affected criteria, and runs the full test suite as
    the regression check.
 4. Validate the verdict with `validate_verdict.py` as in the sprint loop, with
    `--test-changes` and `--rules` when those files exist, then run `rules.py
-   record` on it; append to
-   `finalRounds`, copying `verificationMode` into the summary as above.
-5. **Pass** → commit, set `phase: "done"`, write the final handoff, and report.
+   record` on it and `backlog.py collect .harness/final/NN`; append to
+   `finalRounds`, copying `verificationMode` into the summary as above and setting
+   its `assessment`.
+5. **Pass** → commit, then run step 0 of the sprint loop ("Backlog") for the next
+   sprint. If it hands over items, the run is not done: go back to the sprint loop
+   and assess again when it ends. Otherwise set `phase: "done"`, write the final
+   handoff, and report.
    **Fail** → set `phase: "final-building"` (leave `currentRound` at `NN` — the fix
    is written into this round's directory), run "Diagnosing a recurring issue" if
    it applies, then spawn a fresh generator against the
    blocking issues only, which writes `.harness/final/NN/build-notes.md`; then increment
    the round and return to step 1.
-6. Stop and ask the human when rounds would exceed `harness.maxFinalQaRounds`, or
-   when a blocking issue hits the same recurrence limits as above.
+6. Stop and ask the human when the rounds of this assessment would exceed
+   `harness.maxFinalQaRounds`, or when a blocking issue hits the same recurrence
+   limits as above.
 
 ## Between phases
 
@@ -732,8 +853,10 @@ verification mode, six scores with the previous round's for comparison (waived o
 shown as waived, not as a number), blocking issue count (and how many of them were independently reproduced, when
 parallel evaluation ran), whether a codex review ran, whether the round weakened
 its tests,
-tokens and duration for that round as `ledger.py report` gives them, and what comes
-next. Do not editorialize about
+tokens and duration for that round as `ledger.py report` gives them, any backlog
+items written into the spec before this sprint (their ids, the feature-ordering
+entries they became, and anything step 0 found changed outside them), how many
+proposals this round's agents left for the human, and what comes next. Do not editorialize about
 progress.
 
 Say the mode every time. A reader scanning a run of passes needs to see at a glance

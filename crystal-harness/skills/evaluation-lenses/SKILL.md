@@ -21,8 +21,14 @@ suggestion.
 
 ## What you write
 
-Two files, in `<round directory>/lenses/`. Nothing else, and never the round's own
-`verdict.json` or `qa.md` — those are produced by the merge.
+Two files, in `<round directory>/lenses/`. Nothing else there, and never the
+round's own `verdict.json` or `qa.md` — those are produced by the merge.
+
+The one other file you may write is a proposal about a gap in the *spec*, as the
+agent definition's "A gap in the spec is a proposal, not an issue" describes. As
+a lens you write it to `<round directory>/proposals/evaluator-<lens>.json` — not
+`evaluator.json`, which another lens would overwrite. It is no part of your lens
+verdict and the merge does not read it.
 
 - `<lens>.md` — your notes: what you ran, what you observed, the evidence behind
   each result, at the level of detail the evaluator's `qa.md` template asks for.

@@ -342,3 +342,20 @@ designed to need several steps. Claude Code 2.1.330, evaluator effort `high` thr
   Entries above that mention the budget gate describe code that no longer exists.
 - What still ends a run early is the account's usage limit (see 2026-08-09), and
   `/crystal-harness:resume` is the way back from that.
+
+## 2026-12-01: the backlog — how something the spec never said gets built (0.20.0)
+
+- A requirement that lives only in a contract is never assessed: the final assessment
+  grades `spec.md` and nothing else. So an item found after planning has to end up in the
+  spec, not in a list handed to a contract the way known issues are. The backlog is only
+  the way in; the planner writes approved items into the spec at a sprint boundary.
+- The generator may not widen its own scope, and the same has to hold one level up: an
+  agent that can add to its own spec sets its own target. Agents write proposals; a human
+  approves. Human-added items need no second approval, and the run does not stop at the
+  boundary — the stop would be for a decision already made.
+- "The planner wrote it in" is checked the way everything else here is: the spec has to
+  name each item's id, or `backlog.py specified` records nothing.
+- Going back to sprints after a passed assessment means a second assessment, and its
+  evaluator numbers issues from `B-1` again. Same trap as sprints in 0.17.0, one level up:
+  each assessment is its own scope, derived from the order of the log.
+- None of this has been through a real run yet. The scripts are tested; the prompts are not.
