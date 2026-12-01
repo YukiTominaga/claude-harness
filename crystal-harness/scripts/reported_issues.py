@@ -275,8 +275,10 @@ def cmd_add(args):
     records = report_state(project_dir)
     mark = fingerprint(text)
     for r in records:
-        # A defect that was fixed and is seen again is a new report: it came back.
-        if r["fingerprint"] == mark and r["status"] in ("open", "returned"):
+        # Only an open report is a duplicate. One that was fixed and is seen again
+        # came back; one that was returned and is made again is the human saying
+        # the evaluator was wrong, or that the round can now check it. Both are new.
+        if r["fingerprint"] == mark and r["status"] == "open":
             print(f"{r['ref']} already records this ({r['status']}); nothing added.")
             return 0
     highest = max((int(r["id"][2:]) for r in records), default=0)

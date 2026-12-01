@@ -51,6 +51,7 @@ flowchart TB
         tb["team_build.py<br/>(also a PreToolUse hook)"]
         rl["rules.py"]
         bl["backlog.py"]
+        ri["reported_issues.py"]
         led["ledger.py<br/>(SubagentStop hook)"]
         guard["guard_harness_artifacts.py<br/>(PreToolUse hook)"]
         inject["inject_harness_context.py<br/>(SessionStart hook)"]
@@ -61,9 +62,9 @@ flowchart TB
         codex["codex plugin<br/>openai/codex-plugin-cc — optional<br/>non-Claude model, via codex_review.py"]
     end
 
-    human -- "approves config, spec,<br/>backlog items; clears blocks" --> orch
+    human -- "approves config, spec,<br/>backlog items; reports defects;<br/>clears blocks" --> orch
     orch -- spawns --> planner & gen & evalr
-    orch -- runs --> vc & vv & mv & tc & tb & rl & bl
+    orch -- runs --> vc & vv & mv & tc & tb & rl & bl & ri
     orch -- "runs codex_review.py" --> codex
     evalr -- "drives the UI<br/>(browserVerification: true)" --> pw
     guard -. "blocks writes outside<br/>each agent's lane" .-> gen & evalr
@@ -74,8 +75,8 @@ flowchart TB
 | --- | --- | --- | --- | --- |
 | **Orchestrator** | The main session (not pinned) | `Agent`, `Read`, `Write`, `Bash`, … | `state.json`, `handoff.md`, `journal.md`, git commits of artifacts | writes app code, grades, reads or relays `codex-review.md` |
 | **harness-planner** | `claude-opus-5-5`, `high` | Read, Grep, Glob, Write, WebSearch, WebFetch | `spec.md` — at planning, and again when approved backlog items are written into it — and nothing else | scaffolds, installs, writes code |
-| **harness-generator** | `claude-opus-5-5`, `xhigh` | + Edit, Bash, Skill, TodoWrite | `contract.md` (draft / revision), application code + commits, `build-notes.md`, `proposals/generator.json` (gaps in the spec) | writes `qa.md`, `verdict.json`, `screenshots/`, `codex-review.md`, the backlog; edits criteria after building |
-| **harness-evaluator** | `claude-opus-5-5`, `high` | Read, Grep, Glob, Write, Bash, Skill, Playwright MCP — **no Edit** | contract review block, `qa.md`, `verdict.json`, `screenshots/`, `proposals/evaluator.json` (gaps in the spec) | writes anything outside `.harness/`; writes `codex-review.md` or the backlog |
+| **harness-generator** | `claude-opus-5-5`, `xhigh` | + Edit, Bash, Skill, TodoWrite | `contract.md` (draft / revision), application code + commits, `build-notes.md`, `proposals/generator.json` (gaps in the spec) | writes `qa.md`, `verdict.json`, `screenshots/`, `codex-review.md`, the backlog, the reported issues; edits criteria after building |
+| **harness-evaluator** | `claude-opus-5-5`, `high` | Read, Grep, Glob, Write, Bash, Skill, Playwright MCP — **no Edit** | contract review block, `qa.md`, `verdict.json`, `screenshots/`, `proposals/evaluator.json` (gaps in the spec) | writes anything outside `.harness/`; writes `codex-review.md`, the backlog or the reported issues |
 | **codex review** | Codex CLI's own configured model (this plugin does not choose it) | — | `codex-review.md`, via `codex_review.py` | gates a round — it is evidence, not a verdict |
 
 Skills each role loads: `harness-protocol` (everyone who touches `.harness/`),
@@ -116,7 +117,8 @@ flowchart LR
 The whole run: a contract is negotiated before each sprint's build, the loop above
 runs per sprint, and a final assessment over the whole spec ends the run — unless
 approved backlog items are waiting, in which case the spec grows and the run goes
-back to sprints:
+back to sprints. A defect you report after the run is done reopens the assessment
+that passed, without a sprint:
 
 ```mermaid
 flowchart LR
@@ -133,6 +135,7 @@ flowchart LR
     final -- "fail → fix blocking issues,<br/>re-assess" --> final
     final -- "pass, approved backlog items:<br/>planner amends" --> spec
     final -- "pass, nothing<br/>approved waiting" --> done(["phase: done"])
+    done -- "human reports a defect:<br/>one fix, one re-check" --> final
 ```
 
 Two more pieces sit beside the loop. A fourth agent, `harness-investigator`, is
@@ -149,6 +152,17 @@ setting its own target. The planner writes approved items into `spec.md` at a
 sprint boundary, `backlog.py` checks that the spec names each one, and later
 sprints build them before the product is assessed again. The sprint under way is
 never changed.
+
+A fourth is for **defects you find yourself** by using the product, reported with
+`/crystal-harness:issue`. A defect is not a backlog item: the spec already says
+what should happen, so the spec does not change and nothing is planned or
+contracted. `reported_issues.py` keeps the report in your words and hands the
+open ones to the next build — a sprint's first build, or a final round. The
+generator is told to fix them, and the evaluator of that round has to answer for
+each: fixed, still present (a blocking issue, and the round fails), or returned to
+you because it is what the spec says, cannot be understood, or cannot be exercised
+in that verification mode. Only an evaluator's `fixed` resolves a report; no
+command does.
 
 With `teamBuild: true` the single generator of a sprint's first build becomes up
 to three `builder-<name>` teammates working at once, each confined by the guard to
@@ -175,6 +189,7 @@ the rest of the loop is unchanged.
 | Is a codex finding real | harness-evaluator | reading the code | confirmed or rejected in `qa.md`; unconfirmed never blocks |
 | Did the round pass | harness-evaluator | running the app: tests, API, datastore, and the browser when enabled; six rubric dimensions against thresholds | `verdict.json`: `pass` / `fail`, scores, blocking issues with repro and cause, `verificationMode` |
 | Is that `pass` permitted | `validate_verdict.py` | schema, thresholds, mode rules (`degraded` never passes; headless needs something executed) | valid / sent back once |
+| Is something the human found a defect, and is it fixed | **Human** reports it (`/crystal-harness:issue`); harness-evaluator answers — never the generator, and no command | the human's own words; the evaluator exercising that behaviour in the product, against `spec.md` | `fixed` → resolved · `present` → a blocking issue, the round fails · `returned` to the human when it is what the spec says, cannot be understood, or cannot be exercised in this mode. `validate_verdict.py` rejects a verdict that leaves a handed report out, or passes with one still present |
 | Continue, revise, or stop | Orchestrator | verdict + counters in `state.json` | next sprint · revise blocking issues only · `blocked` when revisions run out, an issue recurs 3×, two `degraded` rounds in a row, or the round cap is hit |
 | Resume after a block | **Human** | `blockedReason` and the last blocking issues | cleared (journaled) or not |
 

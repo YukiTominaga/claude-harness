@@ -189,6 +189,10 @@ def test_hand_and_record():
         proc = run(root, "add", "--text", "deleting a note leaves it in the list until reload")
         check("a resolved defect reported again is a new report — it came back",
               proc.returncode == 0 and by_id(root).get("H-4", {}).get("status") == "open", proc.stdout)
+        proc = run(root, "add", "--text", "sorting by date is oldest first")
+        state = by_id(root)
+        check("a returned report made again is a new report, and the returned one stays as it was",
+              proc.returncode == 0 and state.get("H-5", {}).get("status") == "open" and state["H-3"]["status"] == "returned", proc.stdout)
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

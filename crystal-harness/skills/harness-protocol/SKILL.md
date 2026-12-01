@@ -427,7 +427,8 @@ round must answer for each in `environment.reportedIssues`:
 `validate_verdict.py --reported` rejects a verdict that leaves a handed report
 out, and a pass while one is `present`. `reported_issues.py record` appends the
 results; `reported_issues.py list` derives each report's status — `open`,
-`returned`, `resolved`, or `withdrawn` (the human took it back). **A report is
+`returned`, `resolved`, or `withdrawn` (the human took it back). A returned report
+is not handed over again; the human reporting it again makes a new one, which is. **A report is
 resolved by an evaluator's observation, never by the generator's claim, and there
 is no command that marks one fixed.**
 

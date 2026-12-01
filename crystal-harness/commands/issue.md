@@ -65,12 +65,17 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/reported_issues.py" list
 Print its output verbatim. For each report under "Returned to you", say what the
 evaluator wrote and what the human can do about it:
 
-- the behaviour is what the spec says → withdraw it, and if they want the
-  behaviour changed, `/crystal-harness:backlog <what it should do instead>`;
-- the evaluator could not tell what was wrong → withdraw it and report it again
-  with what they did and what they saw;
-- it could not be exercised in this verification mode → it needs a round with
-  `harness.browserVerification: true`.
+- the behaviour is what the spec says → if they want it changed,
+  `/crystal-harness:backlog <what it should do instead>`; if they think the
+  evaluator misread the spec, report it again and say why;
+- the evaluator could not tell what was wrong → report it again with what they
+  did and what they saw;
+- it could not be exercised in this verification mode → set
+  `harness.browserVerification: true` and report it again.
+
+A returned report is never handed over again by itself. Reporting it again makes
+a new report, which is; the returned one stays in the list as the record of what
+the evaluator said, and can be withdrawn.
 
 If the human wants to take a report back, record that — only on their word:
 
