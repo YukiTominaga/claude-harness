@@ -107,7 +107,65 @@ def history(root):
     return json.loads(run(root, "issues", "--json").stdout)
 
 
+def test_assessments():
+    """A run that goes back to sprints for backlog items is assessed again, and the
+    second assessment's ids are not the first's."""
+    root, _ = new_project()
+    try:
+        run(root, "record", fixture(root, "s1.json", verdict(1, [], [issue("N-1", summary="slow list")], phase="sprint", sprint=1)))
+        run(root, "record", fixture(root, "f1.json", verdict(1, [issue("B-1")])))
+        commit(root, "# fix one\n")
+        run(root, "record", fixture(root, "f2.json", verdict(2)))
+        first = [e.get("assessment") for e in log_lines(root) if e.get("phase") == "final"]
+        check("final rounds that follow one sprint loop are one assessment", first == [1, 1, 1], first)
+        check("a sprint line carries no assessment", all("assessment" not in e for e in log_lines(root) if e.get("phase") == "sprint"))
+
+        # Backlog items are built in a new sprint; then the product is assessed again.
+        commit(root, "# sprint two\n")
+        run(root, "record", fixture(root, "s2.json", verdict(1, phase="sprint", sprint=2)))
+        commit(root, "# after sprint two\n")
+        proc = run(root, "record", fixture(root, "f3.json", verdict(3, [issue("B-1", summary="export writes an empty file", file="app/export.py")])))
+        third = [e.get("assessment") for e in log_lines(root) if e.get("phase") == "final" and e.get("round") == 3]
+        check("a final round recorded after a later sprint starts a new assessment",
+              third == [2, 2] and "final-2 round 3" in proc.stdout, (third, proc.stdout))
+
+        report = history(root)
+        status = {h["ref"]: h["status"] for h in report["issues"]}
+        check("the same id in two assessments is two issues, named apart",
+              status.get("final/B-1") == "resolved" and status.get("final-2/B-1") == "open", status)
+        candidates = json.loads(run(root, "candidates", "--json").stdout)
+        check("an id reused by a later assessment is not an issue that came back",
+              not [c for c in candidates if c["kind"] == "recurring-issue"], candidates)
+        second = next(h for h in report["issues"] if h["ref"] == "final-2/B-1")
+        check("an assessment's issue says which assessment, and no sprint", second["assessment"] == 2 and second["sprint"] is None, second)
+
+        commit(root, "# fix export\n")
+        run(root, "record", fixture(root, "f4.json", verdict(4, [issue("B-1", summary="export writes an empty file", file="app/export.py")])))
+        fourth = [e.get("assessment") for e in log_lines(root) if e.get("phase") == "final" and e.get("round") == 4]
+        check("the next final round continues that assessment", fourth == [2, 2], fourth)
+        candidates = json.loads(run(root, "candidates", "--json").stdout)
+        check("an issue that survives inside one assessment still counts as recurring",
+              [c["issues"] for c in candidates if c["kind"] == "recurring-issue"] == [["final-2/B-1"]], candidates)
+        run(root, "record", fixture(root, "f4.json", verdict(4, [issue("B-1", summary="export writes an empty file", file="app/export.py")])))
+        again = [e.get("assessment") for e in log_lines(root) if e.get("phase") == "final" and e.get("round") == 4]
+        check("recording a round again keeps it in its assessment", again == [2, 2], again)
+        run(root, "record", fixture(root, "f3.json", verdict(3, [issue("B-1", summary="export writes an empty file", file="app/export.py")])))
+        moved = sorted({e.get("assessment") for e in log_lines(root) if e.get("phase") == "final" and e.get("round") in (3, 4)})
+        check("re-recording the first round of an assessment does not start a third", moved == [2], moved)
+
+        proc = run(root, "carry", "--sprint", "3", "--out", os.path.join(root, ".harness/sprints/03/known-issues.json"))
+        carried = json.load(open(os.path.join(root, ".harness/sprints/03/known-issues.json"), encoding="utf-8"))
+        check("carry names a later assessment's issue with its assessment",
+              proc.returncode == 0 and sorted(i["ref"] for i in carried["issues"]) == ["final-2/B-1", "sprint-01/N-1"], carried)
+        text = run(root, "issues").stdout
+        check("the text form names both assessments", "final-2/B-1" in text and "final/B-1" in text, text)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(root + "-fixtures", ignore_errors=True)
+
+
 def main():
+    test_assessments()
     root, base = new_project()
     try:
         # ---- record and candidates

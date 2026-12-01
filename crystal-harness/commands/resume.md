@@ -17,7 +17,9 @@ Read the `crystal-harness:harness-protocol` skill, then reconstruct in this orde
 3. `.harness/config.json` — how to run the project.
 4. `.harness/spec.md` — what is being built.
 5. The current sprint's `contract.md`, and `qa.md` / `verdict.json` if the phase is
-   `revising`. If the phase is `final-qa` or `final-building`, the current
+   `revising`. If the phase is `planning` and `sprints` is not empty, the planner
+   was writing backlog items into the spec before sprint `currentSprint`: the
+   sprint's `backlog-items.json` instead. If the phase is `final-qa` or `final-building`, the current
    `.harness/final/NN/` round instead — there is no contract for a final assessment.
 
 Do not read `journal.md` to reconstruct state. It is a human log and it contains
@@ -65,6 +67,8 @@ Print a reconstruction summary and stop for confirmation:
   `harness.browserVerification` disagrees with the last round's mode, say so — the
   config was changed mid-run and the rounds are not comparable.
 - `lastGoodCommit` and whether the working tree is clean
+- the first line of `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/backlog.py" list`, and
+  whether any item is waiting for the human's approval
 
 Ask: continue from "Next action", or roll back to `lastGoodCommit` first?
 

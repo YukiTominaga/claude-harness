@@ -27,6 +27,7 @@ Modeled on Anthropic's
 | **The same defect, again** | Every evaluator starts a round knowing nothing about the rounds before it, so a kind of defect it missed once it can miss again. | An issue log that outlives the verdicts, and **project rules** drawn from it: concrete checks with a trigger readable from a diff, approved by a human, handed to the evaluator whenever a round's diff hits the trigger. The validator rejects a verdict that leaves one out. |
 | **Findings that vanish** | A round's verdict is overwritten by the next one, and a non-blocking issue nobody picked up is never mentioned again. After the run, nobody can say what was found or what became of it. | The issue log keeps every issue with the sprint or final assessment that raised it, and a line for every round. A script — not anyone's memory — says which issues are **open**, which a later round re-checked and found **resolved**, and which were simply not reported again. The next sprint's contract is handed every unresolved one and has to say whether it takes it or leaves it. |
 | **A fix that was a guess** | A blocking issue comes back after it was "fixed", and the next attempt is a smaller version of the last. | Optionally, a returning issue is **diagnosed** before anyone touches the code again: evidence, three competing hypotheses argued apart, a refutation of each, then the experiments that decide. |
+| **A spec frozen at the start** | A requirement you think of mid-run or after it, or a gap in the spec an agent runs into while building or grading, has nowhere to go: a contract cannot change once it is accepted, sprints are cut only from the spec, and the final assessment grades only the spec. | A **backlog**. You add an item at any time; an agent leaves a proposal and carries on with its contract, and the proposal goes nowhere until you approve it. The planner writes approved items into `spec.md` at a sprint boundary, a script refuses to count one the spec does not name, and from there sprints build them and the product is assessed again — after a run is done, too. |
 
 ## Install
 
@@ -56,8 +57,8 @@ Restart Claude Code. Or, for a throwaway trial without installing:
 claude --plugin-dir /absolute/path/to/claude-harness/crystal-harness
 ```
 
-Verify — the inventory should show 4 agents, 1 MCP server, 3 hooks, and 12 skills (the
-seven commands are counted as skills alongside the five reference skills), plus the
+Verify — the inventory should show 4 agents, 1 MCP server, 3 hooks, and 13 skills (the
+eight commands are counted as skills alongside the five reference skills), plus the
 `evaluate` and `diagnose` workflows:
 
 ```bash
@@ -111,6 +112,14 @@ with its final assessment, and one whose single build was interrupted stops and
 asks you. See "A run started before 0.19.0" in
 [`commands/build.md`](commands/build.md).
 
+**0.20.0 added the backlog, and nothing in an existing run needs migrating.**
+`.harness/backlog.jsonl` is created the first time an item is recorded. Two things
+read differently after the update. A run whose spec grew from the backlog is
+assessed a second time, and that assessment's issues are named `final-2/…` in the
+issue log, apart from the first's `final/…`. And `/crystal-harness:plan` no longer
+re-plans a run that has started building: it stops and points at
+`/crystal-harness:backlog`. See "[The backlog](#the-backlog)".
+
 ## Quickstart
 
 ```
@@ -126,11 +135,16 @@ the final assessment — and only stops when it needs a decision from you.
 At any point:
 
 ```
-/crystal-harness:status                # where is the run, what has it cost, what became of each issue
+/crystal-harness:status                # where is the run, what has it cost, what became of each issue, the backlog
 /crystal-harness:qa [n|final]          # grade the current tree, standalone
 /crystal-harness:resume                # after a crash, /clear, or a new session
 /crystal-harness:rules                 # turn defects that came back into approved project rules
+/crystal-harness:backlog [text]        # add something the spec does not cover, or decide on what agents proposed
 ```
+
+`/crystal-harness:backlog` is how anything gets into the spec after planning,
+including after the run is done: the next `/crystal-harness:build` then builds it
+and assesses the product again.
 
 > Plugin commands are namespaced: the real invocation is
 > `/crystal-harness:init`, not `/init`.
@@ -148,17 +162,20 @@ agent's conversation.
 ├── ledger.jsonl         # cost ledger, appended by a hook from agent transcripts
 ├── issues.jsonl         # every issue every validated verdict raised, and every round
 ├── rules.json           # project rules the human approved
+├── backlog.jsonl        # what the product should also do, found after the spec was written
 ├── handoff.md           # rolling context-reset handoff artifact
 ├── journal.md           # append-only human-readable log
 ├── artifacts/           # Playwright scratch output, browser mode only (gitignored)
 ├── captures/            # final responses that handed back a file the agent could not write
 ├── sprints/01/
+│   ├── backlog-items.json # approved backlog items the planner writes into spec.md before this sprint
 │   ├── known-issues.json # earlier issues nobody has shown fixed, handed to this sprint's contract
 │   ├── contract.md      # generator proposes, evaluator accepts
 │   ├── build-notes.md   # generator's notes: complete / partial / not attempted + self-check
 │   ├── codex-review.md  # independent review of the diff (when codex is installed)
 │   ├── test-changes.json # what the round did to the tests, from a script
 │   ├── rules-to-check.json # the project rules this round's diff triggers
+│   ├── proposals/       # gaps in the spec an agent ran into: generator.json, evaluator.json, evaluator-<lens>.json
 │   ├── diagnosis/       # diagnose workflow only: evidence, hypotheses, the diagnosis
 │   ├── lenses/          # parallel evaluation only: one verdict per lens
 │   ├── qa.md            # the round's verdict, human-readable
@@ -170,6 +187,7 @@ agent's conversation.
     ├── build-notes.md
     ├── codex-review.md
     ├── test-changes.json
+    ├── proposals/
     ├── lenses/
     └── screenshots/
 ```
@@ -278,6 +296,12 @@ things it blocks silently destroys the design:
   `rules-to-check.json` or a sprint's `known-issues.json` — a generator that can
   edit the rules can delete the one that would catch it, and one that can edit the
   list of known issues can drop the one it would rather not account for.
+- **Either of them** writing `backlog.jsonl` or a sprint's `backlog-items.json`,
+  or anything under a round's `proposals/` but its own file — `generator.json`
+  for the generator, `evaluator.json` or `evaluator-<lens>.json` for the
+  evaluator. An agent that can write the backlog can approve its own proposal;
+  one that can edit the list handed to the planner can put an item into the spec
+  nobody approved; one that can write another's proposals file speaks in its name.
 - `harness-investigator` writing anywhere but a round's `diagnosis/` directory —
   it diagnoses, and a diagnosis made on a tree it altered is of a different tree.
 - Anyone but the generator writing its notes — `build-notes.md`, or the legacy
@@ -416,30 +440,37 @@ reaching for a cheaper model.
 
 Per sprint:
 
-1. **Contract.** A fresh generator cuts the next sprint from the spec's feature
+1. **Backlog.** Before the sprint is contracted, a script hands over the backlog
+   items you have approved that are not in the spec yet. Usually there are none,
+   and the sprint goes straight to its contract. Otherwise a fresh planner writes
+   them into `spec.md` as new feature-ordering entries, a script checks that the
+   spec names every one, and the run carries on without stopping for another
+   approval. An item approved while a sprint is under way waits for this step;
+   that sprint's contract does not change. See "The backlog".
+2. **Contract.** A fresh generator cuts the next sprint from the spec's feature
    ordering and writes `contract.md`: scope, out-of-scope, **pinned interfaces** (the
    routes, tables and testids the evaluator needs in order to test), and one or more
    acceptance criteria per item. A sprint aims for 10–15 criteria under a hard cap of
    `maxAcceptanceCriteria` (default 20, enforced by `validate_contract.py`), each
    naming a starting state, an action, and an observable result — in the browser,
    against the API, or in the datastore. Over the cap, scope moves to the next sprint.
-2. **Review.** A fresh evaluator checks five things: is every criterion testable, does
+3. **Review.** A fresh evaluator checks five things: is every criterion testable, does
    the sprint advance the spec, do the criteria cover *depth* rather than presence,
    is anything pinned that should have been left to the generator, and can criteria
    merge. Wording fixes are amendments the evaluator writes itself
    (`accepted-with-amendments`); only four kinds of finding send the contract back,
    and a revision edits just what they name. At most two rounds, then it escalates.
-3. **Implement.** A fresh generator builds, commits at every checkpoint, runs the
+4. **Implement.** A fresh generator builds, commits at every checkpoint, runs the
    project's own build/typecheck/tests, fixes its own failures, and writes
    `build-notes.md` stating what is complete, what is partial, and what it did not attempt.
-4. **Independent review.** If the `codex` plugin is available, the sprint's diff is
+5. **Independent review.** If the `codex` plugin is available, the sprint's diff is
    reviewed by a non-Claude model and the result is written to `codex-review.md`,
    before the evaluator exists. Absent or unauthenticated codex → one line and the
    round carries on.
-5. **Context reset.** `state.json` and `handoff.md` are written, then the evaluator is
+6. **Context reset.** `state.json` and `handoff.md` are written, then the evaluator is
    spawned as a new agent with no shared context. It is told file paths, never what
    the generator claims works.
-6. **Evaluate.** The evaluator picks its verification mode from
+7. **Evaluate.** The evaluator picks its verification mode from
    `browserVerification`. In `browser` mode it drives the app through Playwright —
    clicking, typing, dragging, resizing, tabbing, triggering empty and error states,
    reading console and network. In every mode it **confirms every write outside the
@@ -447,16 +478,20 @@ Per sprint:
    exercises the API's failure paths, and reads the code — including
    `codex-review.md` — to locate the cause of each failure. It writes `qa.md`,
    `verdict.json`, and screenshots.
-7. **Branch.** Pass → commit, next sprint. Fail → a fresh generator revises against
+8. **Branch.** Pass → commit, next sprint. Fail → a fresh generator revises against
    the **blocking issues only**.
-8. **Stop rather than loop.** The run halts and asks you when revisions are exhausted,
+9. **Stop rather than loop.** The run halts and asks you when revisions are exhausted,
    when the same blocking issue recurs three times, or when the evaluator runs
    degraded twice.
-9. **Final assessment.** When the feature ordering is exhausted, a fresh evaluator
-   grades the whole product against `spec.md` with `SPEC-n` criteria it derives itself.
-   Fail → a build round against the blocking issues, then re-assess, for at most
-   `maxFinalQaRounds` rounds (default 5) before the run stops and asks you. **The run
-   is not done until this passes.**
+10. **Final assessment.** When the feature ordering is exhausted and the backlog
+    has nothing approved to add to it, a fresh evaluator grades the whole product
+    against `spec.md` with `SPEC-n` criteria it derives itself. Fail → a build round
+    against the blocking issues, then re-assess, for at most `maxFinalQaRounds`
+    rounds (default 5) before the run stops and asks you. Pass → the backlog is
+    checked first: if items were approved meanwhile, the spec grows, the run goes
+    back to step 1 for new sprints, and the product is then assessed again — a new
+    assessment, with its own round count. **The run is not done until an
+    assessment passes with nothing approved left to build.**
 
 ### The rubric
 
@@ -570,7 +605,7 @@ what lets a round that raised nothing count as having cleared the one before it.
 ```
 4 issue(s) recorded: 1 open blocking, 1 open non-blocking, 1 unconfirmed, 1 resolved
 
-Open — in the latest recorded round of its sprint, or of the final assessment
+Open — in the latest recorded round of its sprint, or of its final assessment
   sprint-02/B-1  blocking  rounds 1, 2; last at 461a708
      Cards cannot be dragged between columns
      cause: web/board.js:88 — drop handler reads the column id from the dragged card
@@ -582,7 +617,7 @@ Resolved — blocking, and gone when a later round re-checked it by its repro
 Nothing stores a status; it is derived each time, so it cannot go stale — and it
 claims only what the log supports:
 
-- **open** — the issue is in the latest recorded round of its sprint, or of the
+- **open** — the issue is in the latest recorded round of its sprint, or of its
   final assessment.
 - **resolved** — it was blocking, and a later round does not have it. A re-check
   round re-verifies every earlier blocking issue by its repro, so its absence
@@ -590,11 +625,14 @@ claims only what the log supports:
 - **unconfirmed** — it was non-blocking, and a later round does not have it.
   Nobody is asked to re-check a non-blocking issue, so its absence is not a fix.
 
-**An issue id belongs to one sprint, or to the final assessment.** An evaluator
+**An issue id belongs to one sprint, or to one final assessment.** An evaluator
 reuses an id only for a defect that survived from the round before it, and it never
 reads another sprint's verdict — so `B-1` in sprint 1 and `B-1` in sprint 2 are two
 issues that share a label. The log's readers name an issue with where it was raised
 (`sprint-02/B-1`, `final/B-api-1`) and never count one as the other coming back.
+A second assessment, after backlog items were built, is a scope of its own
+(`final-2/B-1`); `rules.py record` works out which assessment a final round
+belongs to from the order of the log.
 
 A sprint's issues stay as the sprint left them: a non-blocking issue in its last
 verdict stays open until something re-examines it. That is the list of what the run
@@ -652,6 +690,98 @@ and applied by code.
 Rules are per project and live in `.harness/`, because a rule learned from one
 codebase's mistakes is noise in another. Neither agent can edit the rules, the log,
 or the list a round was handed.
+
+### The backlog
+
+`spec.md` is written before any code exists. Two kinds of thing turn up afterwards
+that it does not cover: a requirement you think of while the run is under way or
+after it is done, and a gap an agent runs into while building or grading — the
+spec is silent on something the work had to decide, or contradicts itself. Neither
+is a defect, so neither belongs in the issue log: an issue is the product falling
+short of what the spec says, and here it is the spec that falls short. And neither
+had anywhere else to go — a contract cannot change once it is accepted, a sprint
+is cut from `spec.md` and nothing else, and the final assessment grades `spec.md`
+and nothing else. `.harness/backlog.jsonl`, kept by `scripts/backlog.py`, holds
+both.
+
+An item gets in one of two ways:
+
+- **You** run `/crystal-harness:backlog <text>` at any time — mid-sprint, between
+  sprints, after the run is done. The item is recorded in your words, not expanded
+  or tidied, and is approved by being asked for.
+- **An agent** — the generator, the evaluator, or a lens evaluator — writes a
+  proposal to its own file under the round's `proposals/` directory: what the spec
+  should say, what it saw that shows the gap, and what it did meanwhile. A
+  proposal with no evidence is refused. Then it carries on with the contract it
+  has: a generator makes the smallest reasonable call and does not build the
+  proposal, and an evaluator neither files it as an issue nor lowers a score for
+  it. `backlog.py collect` records the file after a contract is accepted and after
+  every validated verdict.
+
+**A proposal reaches the spec only if you approve it.** `/crystal-harness:backlog`
+with no argument shows each one with its evidence, waits, and records exactly
+what you decide; one you leave undecided stays waiting. An agent that can add to
+its own spec is setting its own target, which is the same reason the generator
+cannot write the verdict. The orchestrator recommends nothing and approves
+nothing, and the guard keeps both agents out of the log.
+
+`backlog.py list` says where each item stands. `/crystal-harness:status` prints
+it, and a run prints its first line when it ends:
+
+```
+4 backlog item(s): 1 waiting for approval, 1 approved and not yet in the spec, 1 in the spec, 1 rejected
+```
+
+As with issues, nothing stores a status. The file is an append-only log of items,
+decisions and what the planner wrote in, and the status is derived from it:
+
+- **`proposed`** — an agent raised it and no human has decided. Nothing happens
+  to it.
+- **`approved`** — you asked for it, or approved an agent's proposal. It is not
+  in `spec.md` yet.
+- **`specified`** — the planner wrote it into `spec.md`, which names it by its id
+  (`BL-3`). The sprint loop and the final assessment own it from here; a decision
+  can no longer remove it, and changing it is a new item.
+- **`rejected`** — you said no, or withdrew an item of your own.
+
+**An approved item reaches the product through the spec, at a sprint boundary.**
+Before each sprint is contracted, and when a final assessment passes,
+`backlog.py pending` writes the approved items to `sprints/NN/backlog-items.json`,
+and a fresh planner — given the spec and that file — amends `spec.md`: the item's
+behaviour and failure paths in the sections they belong in, and new
+feature-ordering entries that end with its id. Existing entries are never
+renumbered, because sprints already built are known by those numbers, and an item
+is expanded only as far as it needs to be buildable and gradeable: every line
+changed in a spec that is already built is a line the final assessment will hold
+the product to. `backlog.py specified` then refuses to record an item as in the
+spec unless `spec.md` names its id; a second miss stops the run. From there the
+sprints are cut from the feature ordering as always, and the final assessment
+grades the spec as it now stands. The spec stays the one statement of what the
+product is — a requirement that lived only in a contract would never be assessed.
+
+Two things this does not do, on purpose:
+
+- **It never changes the sprint under way.** An item approved mid-sprint waits
+  for the next boundary: a contract cannot change once it is accepted, and a
+  sprint whose target moved cannot be graded.
+- **It does not stop for approval at the boundary.** You approved the items;
+  stopping again before every sprint would stall an unattended run on a decision
+  already made. What you get instead is the report block of the sprint that
+  follows: the items written in, the feature-ordering entries they became, any
+  part of the spec the planner changed that no item touches, and how many
+  proposals the round's agents left for you.
+
+**A run that is `done` is not closed.** `done` means a final assessment passed,
+not that nothing is left to build. Add an item and run `/crystal-harness:build`
+again: it writes the item into the spec, runs new sprints, and assesses the whole
+product again — a new assessment, whose evaluator derives its criteria from the
+spec as it now stands and is not given the earlier verdict. `maxFinalQaRounds`
+counts the rounds of that assessment only, and its issues are a scope of their
+own in the issue log (`final-2/B-1`). With nothing approved, the same command
+says the run is finished and does not re-run an assessment that already passed.
+`/crystal-harness:plan` is no longer the way back in: it refuses to re-plan a run
+that has started building, because that would send the run back to sprint 1 over
+a product that is partly built.
 
 ### Diagnosing a recurring issue
 
@@ -825,7 +955,8 @@ It reads `state.json` → `handoff.md` → `config.json` → `spec.md` → the c
 artifacts, in that order, and refuses to continue on any inconsistency: missing
 handoff, handoff phase disagreeing with state, a `lastGoodCommit` that is not an
 ancestor of `HEAD`, or `phase: "blocked"`. It prints a reconstruction summary —
-including whether a final assessment has passed — and waits for you to choose.
+including whether a final assessment has passed, and whether anything in the
+backlog is waiting for your approval — and waits for you to choose.
 
 `journal.md` is deliberately *not* used to reconstruct state. It is a human log and
 contains superseded decisions.
@@ -869,14 +1000,16 @@ generator's report.
 
 **3. The planner.** Load-bearing longer than the other two, because under-scoping is
 a failure of what the prompt asked for, not of model capability. There is no flag —
-stop running `/crystal-harness:plan` and write `spec.md` yourself. *Signal:* you barely edit
+stop running `/crystal-harness:plan` and write `spec.md` yourself; the planner then
+runs only when the backlog has approved items to write into it. *Signal:* you barely edit
 the spec, and a generator given the raw one-line idea produces the same feature list
 the planner would have.
 
 **4. The final assessment — keep it longest.** It is the only check graded against
 criteria the generator never helped write. Its cost is one evaluator pass per run
 when the first round passes; each round that fails adds a fix and a re-assessment,
-up to `maxFinalQaRounds`.
+up to `maxFinalQaRounds`. A run whose spec grew from the backlog pays for it again
+after its new sprints.
 
 **A caveat on all of this: n = 1.** One spec, one run, one model. Re-run this kind of
 comparison — not just re-read this section — before trusting a default this plugin
@@ -942,7 +1075,7 @@ memory, a grader that is not the author — should not.
 crystal-harness/
 ├── .claude-plugin/plugin.json
 ├── agents/{harness-planner, harness-generator, harness-evaluator, harness-investigator}.md
-├── commands/{init,plan,build,qa,resume,status,rules}.md
+├── commands/{init,plan,build,qa,resume,status,rules,backlog}.md
 ├── skills/
 │   ├── harness-protocol/SKILL.md        # .harness/ contract, both JSON Schemas, handoff template, ledger
 │   ├── evaluation-lenses/SKILL.md       # the four lenses, the lens verdict file, reproducing an issue
@@ -964,6 +1097,7 @@ crystal-harness/
 │   ├── team_build.py                    # split plan: validate, activate, per-builder commit, check, naming gate
 │   ├── returned_files.py                # a file an agent handed back: SubagentStop capture, place, notes-path
 │   ├── rules.py                         # issue log, what became of each issue, the known issues a sprint is handed, rule candidates, approved rules, which rules a diff triggers
+│   ├── backlog.py                       # what the spec does not say yet: items the human added, proposals agents left, the human's decisions, what the planner is handed, the check that spec.md names each item
 │   ├── validate_verdict.py              # verdict.json schema + what a pass may mean per mode
 │   ├── validate_contract.py             # contract.md criterion cap, scope size, id integrity, every known issue taken or left
 │   ├── codex_review.py                  # find the codex plugin, review the diff, write codex-review.md
@@ -976,6 +1110,7 @@ crystal-harness/
 │   ├── test_merge_verdicts.py
 │   ├── test_team_build.py
 │   ├── test_rules.py
+│   ├── test_backlog.py
 │   ├── test_returned_files.py
 │   └── test_subagent_filenames.py
 ├── .mcp.json                            # Playwright MCP
@@ -998,15 +1133,16 @@ python3 crystal-harness/scripts/test_test_changes.py
 python3 crystal-harness/scripts/test_merge_verdicts.py
 python3 crystal-harness/scripts/test_team_build.py
 python3 crystal-harness/scripts/test_rules.py
+python3 crystal-harness/scripts/test_backlog.py
 python3 crystal-harness/scripts/test_returned_files.py
 python3 crystal-harness/scripts/test_subagent_filenames.py
 ```
 
 No framework and no dependencies.
 
-**136 cases over the ownership guard**: the plugin-namespaced `agent_type` Claude
+**160 cases over the ownership guard**: the plugin-namespaced `agent_type` Claude
 Code actually sends, both denial policies, the `codex-review.md`
-and `test-changes.json` rows that deny both agents, the lens files, the cost ledger, a builder teammate held to its own paths and kept off tree-wide git commands, an investigator held to its findings, the project rules, the generator's notes under both `build-notes.md` and the legacy `report.md`, a builder's report under `reports/builder-<name>.md` only, the captures no agent may write, both escape routes (`..` traversal and a symlink
+and `test-changes.json` rows that deny both agents, the lens files, the cost ledger, a builder teammate held to its own paths and kept off tree-wide git commands, an investigator held to its findings, the project rules, the backlog log and the list handed to the planner that neither agent may write, a proposals file each agent may write only under its own name, the generator's notes under both `build-notes.md` and the legacy `report.md`, a builder's report under `reports/builder-<name>.md` only, the captures no agent may write, both escape routes (`..` traversal and a symlink
 planted inside `.harness/`), case-folding, the Bash path, every legitimate write,
 and both fail-closed paths.
 
@@ -1062,8 +1198,10 @@ the rule Claude Code applies to a subagent's `Write`; every mention of the legac
 `report.md` marked as legacy; the scripts agreeing on the names; and no prompt left
 telling an agent to route a refused write through Bash.
 
-**68 cases over the issue log and the project rules**: a round recorded twice not
-doubling the log, the same id in two sprints being two issues, what counts as
+**80 cases over the issue log and the project rules**: a round recorded twice not
+doubling the log, the same id in two sprints being two issues, a second final
+assessment being a scope of its own — the same id there is another issue, not one
+that came back, and a round recorded again stays in its assessment — what counts as
 having come back, what the log may call resolved — a round that raised nothing
 clearing the one before it, a non-blocking issue never being called fixed, a log
 from before rounds had their own line — what the next sprint is handed, a taken
@@ -1072,6 +1210,18 @@ fails again, a rule with no trigger or a trigger that
 matches everything being refused, and the matcher — including a rule's own keyword
 in `.harness/rules.json` not triggering that rule the moment it is added.
 
+**60 cases over the backlog**: an item the human adds being approved by being
+asked for, its text taken from a file and recorded as written — quotes, backticks
+and `$(…)` included — the same request reworded only in case or spacing adding
+nothing, an agent's proposal waiting for a human and stamped with who raised it,
+through which lens and in which sprint or final round, a proposals file that is
+unreadable, carries no evidence, hands in its own status or bears a name nobody
+writes being rejected whole while a sound file beside it is still recorded, the
+last decision winning, an unknown id failing the whole call, `pending` handing
+over approved items only — never an undecided proposal — `specified` refusing an
+item `spec.md` does not name (`BL-20` in the spec is not `BL-2`), a decision not
+undoing an item already in the spec, and a damaged log line being skipped.
+
 **51 cases over the cost ledger**: usage summed across every request rather than
 the last, a final response that reaches the transcript after the hook has started
 still being counted, a streamed response counted once, a re-stopped agent's snapshot
@@ -1079,12 +1229,13 @@ superseding rather than adding, the hook exiting 0 on every malformed input whil
 recording an unreadable transcript as `null` rather than zero, and entries from a
 pre-0.10.0 `state.json` kept out of token totals.
 
-These eleven are tested and the prompts are not, because these eleven fail
+These twelve are tested and the prompts are not, because these twelve fail
 *silently* — the last one is the exception that checks the prompts, for the one
 property of a prompt that fails the same way. If an agent is told to write a file
 Claude Code refuses it, the refusal arrives mid-run and the loop halts. If `place`
 turns lenient, one agent's words land in another's file. If the rule matcher stops triggering a rule, the evaluator is never
-asked the question the rule exists to ask. If the split-plan validator starts accepting overlapping paths, the
+asked the question the rule exists to ask. If the backlog records an item as in the spec that `spec.md` does not name, something
+the human approved is never handed over again and never built. If the split-plan validator starts accepting overlapping paths, the
 build still completes — with one builder's work replaced by another's. If the test-change report stops noticing a deleted test, the suite
 goes back to vouching for itself. If the merge turns lenient, a round that
 measured less than it claims reads as a pass. If the ledger stops recording, or double-counts, the table still

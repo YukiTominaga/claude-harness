@@ -86,21 +86,59 @@ def fail(message):
 # an id for a defect that survived from the round before it, and it never reads
 # another sprint's verdict — so `B-1` in sprint 1 and `B-1` in sprint 2 are two
 # issues that happen to share a label. Everything below keys on scope *and* id.
+#
+# A run can have more than one final assessment: when backlog items are built in
+# new sprints after an assessment passed, the product is assessed again, by an
+# evaluator that starts from the spec and has never seen the earlier assessment.
+# Its `B-1` is not the first assessment's `B-1` either, so each assessment is a
+# scope of its own — `final/B-1`, then `final-2/B-1`.
 
 
 def round_key(entry):
     return (entry.get("phase"), entry.get("sprint"), entry.get("round"))
 
 
+def assessment_of(entry):
+    """Which final assessment a line belongs to. Lines written before there could
+    be a second one carry no number and belong to the first."""
+    value = entry.get("assessment")
+    return value if type(value) is int and value >= 1 else 1
+
+
 def scope_of(entry):
-    return (entry.get("phase"), entry.get("sprint") if entry.get("phase") == "sprint" else None)
+    if entry.get("phase") == "sprint":
+        return ("sprint", entry.get("sprint"))
+    return (entry.get("phase"), assessment_of(entry))
 
 
 def scope_label(scope):
-    phase, sprint = scope
+    phase, number = scope
     if phase == "sprint":
-        return f"sprint-{sprint:02d}" if type(sprint) is int else f"sprint-{sprint}"
-    return str(phase or "final")
+        return f"sprint-{number:02d}" if type(number) is int else f"sprint-{number}"
+    label = str(phase or "final")
+    return label if number == 1 else f"{label}-{number}"
+
+
+def assessment_for_next_round(earlier):
+    """The assessment a final round recorded now belongs to, from the log so far.
+
+    Rounds are appended as they happen. If the last thing recorded was a final
+    round, this one continues that assessment; if it was a sprint — or nothing —
+    a new assessment starts. Derived from the log rather than passed in, so the
+    orchestrator cannot file a round under the wrong one.
+    """
+    last = None
+    highest = 0
+    for entry in earlier:
+        phase = entry.get("phase")
+        if not isinstance(phase, str):
+            continue
+        last = entry
+        if phase != "sprint":
+            highest = max(highest, assessment_of(entry))
+    if last is not None and last.get("phase") != "sprint":
+        return assessment_of(last)
+    return highest + 1
 
 
 def issue_key(entry):
@@ -146,6 +184,9 @@ def cmd_record(args):
                 if isinstance(entry, dict) and round_key(entry) != key:
                     kept.append(entry)
 
+    # A final round is filed under its assessment; a sprint round needs no number.
+    assessment = None if verdict.get("phase") == "sprint" else assessment_for_next_round(kept)
+    stamp = {} if assessment is None else {"assessment": assessment}
     added = []
     for blocking, list_key in ((True, "blockingIssues"), (False, "nonBlockingIssues")):
         for issue in verdict.get(list_key) or []:
@@ -157,6 +198,7 @@ def cmd_record(args):
                 "phase": verdict.get("phase"),
                 "sprint": verdict.get("sprint"),
                 "round": verdict.get("round"),
+                **stamp,
                 "commit": commit,
                 "id": issue["id"],
                 "blocking": blocking,
@@ -181,6 +223,7 @@ def cmd_record(args):
         "phase": verdict.get("phase"),
         "sprint": verdict.get("sprint"),
         "round": verdict.get("round"),
+        **stamp,
         "commit": commit,
         "overall": verdict.get("overall"),
         "blocking": sum(1 for e in added if e["blocking"]),
@@ -192,7 +235,8 @@ def cmd_record(args):
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     for entry in closed:
         print(f"{entry['ref']} closed by {', '.join(entry['criteria'])}")
-    print(f"recorded {len(added)} issue(s) for {key[0]} sprint {key[1]} round {key[2]}")
+    where = f"sprint {key[1]}" if assessment is None else scope_label((key[0], assessment))
+    print(f"recorded {len(added)} issue(s) for {where} round {key[2]}")
     return 0
 
 
@@ -315,7 +359,8 @@ def issue_history(issues, rounds, closures=()):
             "ref": issue_ref(last),
             "id": issue_id,
             "phase": scope[0],
-            "sprint": scope[1],
+            "sprint": scope[1] if scope[0] == "sprint" else None,
+            "assessment": None if scope[0] == "sprint" else scope[1],
             "status": status,
             "blocking": blocking,
             "preExisting": any(e.get("preExisting") is True for e in group),
@@ -338,7 +383,7 @@ def issue_history(issues, rounds, closures=()):
         })
     history.sort(key=lambda h: (
         STATUS_ORDER.index(h["status"]), not h["blocking"],
-        h["phase"] != "sprint", round_order(h["sprint"]), h["id"],
+        h["phase"] != "sprint", round_order(h["sprint"] if h["phase"] == "sprint" else h["assessment"]), h["id"],
     ))
     return history, len(unmarked)
 
@@ -371,7 +416,7 @@ def cmd_issues(args):
           f"{counts['openNonBlocking']} open non-blocking, {counts['unconfirmed']} unconfirmed, "
           f"{counts['resolved']} resolved")
     headings = {
-        "open": "Open — in the latest recorded round of its sprint, or of the final assessment",
+        "open": "Open — in the latest recorded round of its sprint, or of its final assessment",
         "unconfirmed": "Unconfirmed — non-blocking and not reported again. Nobody re-checks a "
                        "non-blocking issue, so this is not a fix",
         "resolved": "Resolved — gone when a later round re-checked it by its repro, or taken by a "
@@ -445,8 +490,9 @@ def find_candidates(entries):
 
     candidates = []
     for group in by_issue.values():
-        # Rounds of the issue's own sprint (or of the final assessment): the same
-        # id in another sprint is another issue, not this one coming back.
+        # Rounds of the issue's own sprint (or of its final assessment): the same
+        # id in another sprint or another assessment is another issue, not this one
+        # coming back.
         rounds = {e.get("round") for e in group}
         if len(rounds) >= 2:
             last = group[-1]

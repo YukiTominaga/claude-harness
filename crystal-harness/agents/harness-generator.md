@@ -101,6 +101,39 @@ calls yourself; check in only when different readings lead to materially differe
 work. If you think the contract is wrong, say so in `build-notes.md` in a sentence and
 build it as written — do not quietly widen, narrow, or transform it.
 
+**When what is missing is in the spec, propose — do not build.** Drafting a
+contract or building one, you will sometimes find that `spec.md` is silent on
+something the work has to decide, contradicts itself, or leaves out something the
+product plainly needs. That is not yours to settle by building it: the contract is
+what you were asked for, and a generator that widens its own spec is setting its
+own target. Make the smallest reasonable call so the sprint can go on, and write
+the gap down in `<round dir>/proposals/generator.json`:
+
+```json
+{
+  "proposals": [
+    {
+      "title": "Empty state for the history view",
+      "text": "What the spec should say: with no sessions, the history view shows …",
+      "why": "What you saw: spec.md 'Surfaces' describes the list, and nothing says what an empty one shows.",
+      "assumption": "What you did meanwhile, or null: rendered a one-line 'No sessions yet'."
+    }
+  ]
+}
+```
+
+`text` and `why` are required — a proposal with no evidence is a wish, and the
+human deciding on it has to be able to see what you saw. A script collects the
+file and a human approves or rejects each proposal; only an approved one is ever
+written into the spec, and a later sprint builds it. Do not build a proposal in
+the hope it is approved, and do not repeat one you can see in the spec's
+"Amendments". That file is the only one under `proposals/` you may write. If it
+already exists, add to its list instead of replacing it — an earlier phase of this
+sprint may have left proposals there that have not been collected yet.
+
+This is for gaps in the *spec*. A contract you think is wrong goes in
+`build-notes.md`, as above; a defect is the evaluator's to find.
+
 Do not add features, refactor surrounding code, or introduce abstractions the scope
 items do not require. No error handling for conditions that cannot occur, no
 speculative generality, no cleanup of code you happened to read. Finish the whole

@@ -50,6 +50,7 @@ flowchart TB
         tc["test_changes.py"]
         tb["team_build.py<br/>(also a PreToolUse hook)"]
         rl["rules.py"]
+        bl["backlog.py"]
         led["ledger.py<br/>(SubagentStop hook)"]
         guard["guard_harness_artifacts.py<br/>(PreToolUse hook)"]
         inject["inject_harness_context.py<br/>(SessionStart hook)"]
@@ -60,9 +61,9 @@ flowchart TB
         codex["codex plugin<br/>openai/codex-plugin-cc — 任意<br/>Claude 以外のモデル、codex_review.py 経由"]
     end
 
-    human -- "config と spec を承認、<br/>ブロックを解除" --> orch
+    human -- "config・spec・backlog の項目を承認、<br/>ブロックを解除" --> orch
     orch -- 起動 --> planner & gen & evalr
-    orch -- 実行 --> vc & vv & mv & tc & tb & rl
+    orch -- 実行 --> vc & vv & mv & tc & tb & rl & bl
     orch -- "codex_review.py を実行" --> codex
     evalr -- "UI を操作<br/>(browserVerification: true)" --> pw
     guard -. "各エージェントの担当外への<br/>書き込みをブロック" .-> gen & evalr
@@ -72,9 +73,9 @@ flowchart TB
 | 役割 | 動くモデル | ツール | 書くもの | 絶対にしないこと |
 | --- | --- | --- | --- | --- |
 | **オーケストレーター** | メインセッション(モデル固定なし) | `Agent`, `Read`, `Write`, `Bash` など | `state.json`, `handoff.md`, `journal.md`, 成果物の git commit | アプリのコードを書く、採点する、`codex-review.md` を読む・中継する |
-| **harness-planner** | `claude-opus-5-5`, `high` | Read, Grep, Glob, Write, WebSearch, WebFetch | `spec.md` のみ | 雛形生成、インストール、コードを書く |
-| **harness-generator** | `claude-opus-5-5`, `xhigh` | 上記 + Edit, Bash, Skill, TodoWrite | `contract.md`(草案・修正)、アプリのコードと commit、`build-notes.md` | `qa.md`・`verdict.json`・`screenshots/`・`codex-review.md` を書く、実装後に受け入れ基準を書き換える |
-| **harness-evaluator** | `claude-opus-5-5`, `high` | Read, Grep, Glob, Write, Bash, Skill, Playwright MCP — **Edit はなし** | contract のレビュー欄、`qa.md`, `verdict.json`, `screenshots/` | `.harness/` の外に書く、`codex-review.md` を書く |
+| **harness-planner** | `claude-opus-5-5`, `high` | Read, Grep, Glob, Write, WebSearch, WebFetch | `spec.md` のみ(計画時と、承認済みの backlog の項目を書き込むとき) | 雛形生成、インストール、コードを書く |
+| **harness-generator** | `claude-opus-5-5`, `xhigh` | 上記 + Edit, Bash, Skill, TodoWrite | `contract.md`(草案・修正)、アプリのコードと commit、`build-notes.md`、`proposals/generator.json`(仕様の抜け) | `qa.md`・`verdict.json`・`screenshots/`・`codex-review.md`・backlog を書く、実装後に受け入れ基準を書き換える |
+| **harness-evaluator** | `claude-opus-5-5`, `high` | Read, Grep, Glob, Write, Bash, Skill, Playwright MCP — **Edit はなし** | contract のレビュー欄、`qa.md`, `verdict.json`, `screenshots/`, `proposals/evaluator.json`(仕様の抜け) | `.harness/` の外に書く、`codex-review.md` や backlog を書く |
 | **codex レビュー** | Codex CLI 側で設定されたモデル(このプラグインでは指定しない) | — | `codex-review.md`(`codex_review.py` 経由) | ラウンドの合否を決める。あくまで判断材料であって判定ではない |
 
 各役割が読み込む skill は、`harness-protocol`(`.harness/` を触る全員)、`sprint-contract`
@@ -114,6 +115,7 @@ flowchart LR
 
 run 全体の流れです。各スプリントの実装の前に contract の合意が入り、上のループを
 スプリントごとに回し、最後に仕様全体に対する final assessment を行って run が終わります。
+ただし、承認済みの backlog の項目が待っている場合は、仕様が増え、run はスプリントに戻ります。
 
 ```mermaid
 flowchart LR
@@ -128,13 +130,21 @@ flowchart LR
     loop -- "pass、次のスプリントへ" --> g1
     loop -- "feature ordering を消化" --> final["final assessment<br/>evaluator が spec.md から SPEC-n を導出"]
     final -- "fail → blocking issue を修正して<br/>再評価" --> final
-    final -- "pass" --> done(["phase: done"])
+    final -- "pass、承認済みの backlog の項目あり:<br/>planner が仕様を改訂" --> spec
+    final -- "pass、承認済みで<br/>待っている項目なし" --> done(["phase: done"])
 ```
 
 ループの横に、もう2つ部品があります。4つ目のエージェント `harness-investigator` は、任意の
 `diagnose` workflow だけが使います。この workflow は、blocking issue が戻ってきた理由を、generator が
 もう一度試す前に突き止めます。`rules.py` は、このプロジェクトの evaluator が学んだこと(issue の記録と、
 人間が承認したルール)を保持し、後のラウンドはそのルールに照らして確認されます。
+
+3つ目が **backlog**(仕様にまだ書かれていない要件の一覧)です。入るのは、run の途中や完了後にあなたが
+`/crystal-harness:backlog` で追加する要件と、エージェントが実装中や採点中に提案する仕様の抜けです。
+エージェントの提案は、あなたが承認したものだけが仕様に入ります。自分の仕様に書き足せるエージェントは、
+自分の目標を自分で決めていることになるからです。承認済みの項目は、スプリントの境目で planner が
+`spec.md` に書き込み、仕様が各項目を名指ししているかを `backlog.py` が確認します。そのあと、後のスプリントが
+それらを実装してから、プロダクトをもう一度評価します。進行中のスプリントが変更されることはありません。
 
 `teamBuild: true` にすると、スプリントの最初のビルドを担当する generator 1体が、同時に動く
 最大3体の `builder-<名前>` の teammate に置き換わります。各 builder は guard によって、検査済みの分担表が
@@ -152,6 +162,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | コマンド・URL・データベース | オーケストレーター(`init`)が検出し、**人間が確認** | `package.json`、lockfile、フレームワークや ORM の設定 | `config.json`。曖昧なときは推測せず質問する |
 | プロダクトの範囲 | harness-planner が書き、**人間が承認** | アイデアとドメイン知識 | `spec.md`: 画面、feature ordering、やらないこと、未解決の問い |
+| 計画のあとで仕様に何を入れるか | **人間**(`/crystal-harness:backlog`)。書き込むのは harness-planner | 人間自身の要件、またはエージェントの提案とその証拠 | backlog の項目の承認または却下。承認された項目は、次のスプリントの contract を作る前に `spec.md` に入り、仕様がその項目を名指ししているかを `backlog.py` が確認する |
 | contract の形式が正しいか | `validate_contract.py` | 基準数の上限、スコープの項目数、ID の重複 | OK / 1回修正 / エスカレーション |
 | contract はテスト可能で、作る価値があるか | harness-evaluator | `sprint-contract` の5つのレビュー観点 | `accepted` · `accepted-with-amendments` · `changes-requested` |
 | どう実装するか | harness-generator | contract または spec、前回の blocking issue | コード、commit、`build-notes.md`(完了 / 部分的 / 未着手) |

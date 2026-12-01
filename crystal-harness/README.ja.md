@@ -31,6 +31,7 @@ Anthropic の
 | **同じ欠陥がまた出る** | evaluator は毎ラウンド、それまでのラウンドを何も知らない状態で始まる。一度見逃した種類の欠陥は、また見逃しうる。 | verdict より長く残る issue の記録と、そこから作る**プロジェクトルール**。ルールは、diff から読めるトリガーの付いた具体的な確認で、人間が承認したものだけが有効になる。ラウンドの diff がトリガーに当たると evaluator に渡され、verdict が1つでも漏らすと validator が却下する。 |
 | **見つけた課題が消える** | ラウンドの verdict は次のラウンドで上書きされ、誰も拾わなかった non-blocking issue は二度と話題に上らない。run が終わると、何が見つかり、それがどうなったかを誰も答えられない。 | issue の記録が、すべての issue を「どのスプリント(または final assessment)で挙がったか」とともに残し、ラウンドごとにも1行を残す。どの issue が**未解決**で、どれが後のラウンドの再確認で**解決済み**になり、どれが単に再報告されなかっただけなのかは、誰かの記憶ではなくスクリプトが答える。未解決の issue はすべて次のスプリントの contract に渡され、contract は1件ずつ「引き受ける」か「見送る」かを書かなければならない。 |
 | **当て推量の修正** | 「直した」はずの blocking issue が戻ってきて、次の試みは前回の小型版になる。 | 任意で、戻ってきた issue を、コードに触る前に**診断**する。証拠の収集、互いを見ずに立てる3つの競合仮説、それぞれへの反証、決着をつける実験の順に進む。 |
+| **最初に固まったままの仕様** | run の途中や完了後にあなたが思いついた要件にも、エージェントが実装中や採点中に突き当たった仕様の抜けにも、行き場がない。contract は受諾されたら変えられず、スプリントは仕様からしか切り出されず、final assessment は仕様しか採点しないから。 | **backlog**(仕様にまだ書かれていない要件の一覧)。あなたはいつでも項目を追加できる。エージェントは提案を残して自分の contract の作業を続け、その提案はあなたが承認するまでどこにも進まない。承認済みの項目は、スプリントの境目で planner が `spec.md` に書き込む。仕様が名指ししていない項目を、スクリプトは「仕様に入った」とは数えない。そこから先はスプリントが実装し、プロダクトをもう一度評価する。run が完了したあとでも同じ。 |
 
 ## インストール
 
@@ -60,8 +61,8 @@ claude
 claude --plugin-dir /absolute/path/to/claude-harness/crystal-harness
 ```
 
-インストールできたか確認します。インベントリに agent 4つ、MCP サーバー 1つ、hook 3つ、skill 12個
-が表示されれば正常です(7つのコマンドが、5つのリファレンス skill と合わせて skill として数えられます)。
+インストールできたか確認します。インベントリに agent 4つ、MCP サーバー 1つ、hook 3つ、skill 13個
+が表示されれば正常です(8つのコマンドが、5つのリファレンス skill と合わせて skill として数えられます)。
 このほかに `evaluate` と `diagnose` の2つの workflow があります。
 
 ```bash
@@ -112,6 +113,13 @@ builder の報告も `reports/<name>.md` から `reports/builder-<name>.md` に�
 止まってあなたに判断を仰ぎます。詳しくは [`commands/build.md`](commands/build.md) の
 「A run started before 0.19.0」を参照してください。
 
+**0.20.0 で backlog を追加しました。既存の run で移行が必要なものはありません。**
+`.harness/backlog.jsonl` は、最初の項目が記録されるときに作られます。アップデート後に見え方が変わる
+点が2つあります。1つは、backlog によって仕様が増えた run が2回目の final assessment を受けることです。
+その issue は issue の記録の中で、1回目の `final/…` とは別に `final-2/…` と呼ばれます。もう1つは、
+`/crystal-harness:plan` が、ビルドを始めた run を計画し直さなくなったことです。止まって
+`/crystal-harness:backlog` を案内します。詳しくは「[backlog](#backlog)」を参照してください。
+
 ## クイックスタート
 
 ```
@@ -127,11 +135,15 @@ builder の報告も `reports/<name>.md` から `reports/builder-<name>.md` に�
 いつでも使えるコマンド:
 
 ```
-/crystal-harness:status                # run の現在地、ここまでのコスト、各 issue のその後
+/crystal-harness:status                # run の現在地、ここまでのコスト、各 issue のその後、backlog
 /crystal-harness:qa [n|final]          # 現在の作業ツリーを単独で採点
 /crystal-harness:resume                # クラッシュ、/clear、新しいセッションの後に再開
 /crystal-harness:rules                 # 戻ってきた欠陥を、承認済みのプロジェクトルールにする
+/crystal-harness:backlog [text]        # 仕様が扱っていないことを追加する、またはエージェントの提案を判断する
 ```
+
+計画のあとで仕様に何かを入れる手段は、run が完了したあとも含めて `/crystal-harness:backlog` です。
+追加すると、次の `/crystal-harness:build` がそれを実装し、プロダクトをもう一度評価します。
 
 > プラグインのコマンドには名前空間が付きます。実際に打つのは `/init` ではなく
 > `/crystal-harness:init` です。
@@ -149,17 +161,20 @@ builder の報告も `reports/<name>.md` から `reports/builder-<name>.md` に�
 ├── ledger.jsonl         # コスト台帳。hook がエージェントの transcript から追記する
 ├── issues.jsonl         # 検証を通ったすべての verdict が挙げた issue と、各ラウンドの記録
 ├── rules.json           # 人間が承認したプロジェクトルール
+├── backlog.jsonl        # 仕様を書いたあとで見つかった、プロダクトが追加でやるべきこと
 ├── handoff.md           # コンテキストリセット用の引き継ぎファイル(毎回書き直す)
 ├── journal.md           # 追記のみの、人間向けログ
 ├── artifacts/           # Playwright の作業出力。browser モードのみ(gitignore 対象)
 ├── captures/            # 書けなかったファイルを差し戻したエージェントの最終応答
 ├── sprints/01/
+│   ├── backlog-items.json # このスプリントの前に planner が spec.md に書き込む、承認済みの backlog の項目
 │   ├── known-issues.json # 以前に見つかり、解決が確認されていない issue。このスプリントの contract に渡される
 │   ├── contract.md      # generator が提案し、evaluator が受諾する
 │   ├── build-notes.md   # generator の完了報告(完了 / 部分的 / 未着手) + セルフチェック
 │   ├── codex-review.md  # diff の独立レビュー(codex が入っている場合)
 │   ├── test-changes.json # そのラウンドがテストに何をしたか(スクリプトが出力)
 │   ├── rules-to-check.json # このラウンドの diff が当たったプロジェクトルール
+│   ├── proposals/       # エージェントが突き当たった仕様の抜け: generator.json、evaluator.json、evaluator-<lens>.json
 │   ├── diagnosis/       # 診断 workflow のときだけ: 証拠、仮説、診断
 │   ├── lenses/          # 並列評価のときだけ: 観点ごとの verdict
 │   ├── qa.md            # ラウンドの判定(人間向け)
@@ -171,6 +186,7 @@ builder の報告も `reports/<name>.md` から `reports/builder-<name>.md` に�
     ├── build-notes.md
     ├── codex-review.md
     ├── test-changes.json
+    ├── proposals/
     ├── lenses/
     └── screenshots/
 ```
@@ -279,6 +295,11 @@ hook は少しだけ待つ必要もあります。Claude Code がエージェン
 - **どちらか一方でも** `rules.json`、`issues.jsonl`、ラウンドの `rules-to-check.json`、スプリントの
   `known-issues.json` を書くこと。ルールを編集できる generator は、自分を捕まえるはずのルールを
   消せてしまう。既知の issue の一覧を編集できれば、扱いたくない issue を一覧から落とせてしまう。
+- **どちらか一方でも** `backlog.jsonl` やスプリントの `backlog-items.json` を書くこと、およびラウンドの
+  `proposals/` の下に自分のファイル以外を書くこと。自分のファイルは、generator なら `generator.json`、
+  evaluator なら `evaluator.json` か `evaluator-<lens>.json`。backlog を書けるエージェントは、自分の
+  提案を自分で承認できてしまう。planner に渡される一覧を編集できれば、誰も承認していない項目を仕様に
+  入れられてしまう。他のエージェントの提案ファイルを書ければ、そのエージェントの名前で語れてしまう。
 - generator 以外が generator の報告(`build-notes.md`、または古い run の旧名 `report.md`。どちらも
   同じ扱い)を書くこと、および builder が自分の `reports/builder-<name>.md` 以外の報告を書くこと。
   報告は generator の証言で、evaluator は読むだけで書き換えない。
@@ -411,14 +432,20 @@ generator を `xhigh` から `medium` に下げるほうが、どれかのエー
 
 スプリントごとに次を行います。
 
-1. **Contract。** 新しい generator が、仕様の feature ordering から次のスプリントを切り出して
+1. **Backlog。** スプリントの contract を作る前に、あなたが承認済みで、まだ仕様に入っていない backlog の
+   項目をスクリプトが渡す。たいていは1件もなく、スプリントはそのまま contract に進む。項目があれば、
+   新しい planner がそれらを feature ordering の新しいエントリとして `spec.md` に書き込み、仕様が
+   すべての項目を名指ししているかをスクリプトが確認する。run は、もう一度承認を求めて止まることなく
+   先へ進む。スプリントの進行中に承認された項目はこのステップを待ち、そのスプリントの contract は
+   変わらない。「backlog」を参照。
+2. **Contract。** 新しい generator が、仕様の feature ordering から次のスプリントを切り出して
    `contract.md` を書く。内容は、スコープ、スコープ外、**固定するインターフェース**(evaluator が
    テストするのに必要なルート・テーブル・testid)、項目ごとに1つ以上の受け入れ基準。
    - 1スプリントの目安は 10〜15 基準で、上限は `maxAcceptanceCriteria`(デフォルト 20、
      `validate_contract.py` が強制)。
    - 各基準には、開始状態、操作、観測できる結果(ブラウザ上、API に対して、またはデータストア内)を書く。
    - 上限を超えたスコープは次のスプリントに回す。
-2. **レビュー。** 新しい evaluator が5点を確認する。
+3. **レビュー。** 新しい evaluator が5点を確認する。
    - すべての基準がテスト可能か
    - そのスプリントが仕様を前に進めるか
    - 基準が「あること」ではなく*深さ*をカバーしているか
@@ -428,32 +455,36 @@ generator を `xhigh` から `medium` に下げるほうが、どれかのエー
    言い回しの修正は evaluator が自分で書く amendment(`accepted-with-amendments`)で済ませる。
    contract を差し戻すのは4種類の指摘だけで、修正はその指摘が名指しした箇所だけを直す。最大2ラウンド
    で、それでも合意できなければエスカレーションする。
-3. **実装。** 新しい generator が実装する。チェックポイントごとに commit し、プロジェクト自身の
+4. **実装。** 新しい generator が実装する。チェックポイントごとに commit し、プロジェクト自身の
    build / typecheck / test を実行して自分の失敗を直し、`build-notes.md` に「完了したこと」「部分的なこと」
    「手を付けなかったこと」を書く。
-4. **独立レビュー。** `codex` プラグインが使えれば、evaluator を起動する前に、Claude 以外のモデルが
+5. **独立レビュー。** `codex` プラグインが使えれば、evaluator を起動する前に、Claude 以外のモデルが
    スプリントの diff をレビューし、結果を `codex-review.md` に書く。codex がない、または未認証なら、
    1行知らせてラウンドを続ける。
-5. **コンテキストリセット。** `state.json` と `handoff.md` を書いてから、evaluator を
+6. **コンテキストリセット。** `state.json` と `handoff.md` を書いてから、evaluator を
    コンテキストを共有しない新しいエージェントとして起動する。evaluator に渡すのはファイルパスだけで、
    generator が「動く」と主張している内容は伝えない。
-6. **評価。** evaluator は `browserVerification` を見て検証モードを選ぶ。
+7. **評価。** evaluator は `browserVerification` を見て検証モードを選ぶ。
    - `browser` モードでは、Playwright でアプリを操作する。クリック、入力、ドラッグ、リサイズ、
      タブ移動、空状態やエラー状態の誘発、コンソールとネットワークの確認まで行う。
    - どのモードでも、**UI の外ですべての書き込みを確認する**(`curl` とデータストアの直接読み取り)。
      プロジェクトのテストスイートを実行し、API の失敗パスを叩き、`codex-review.md` も含めてコードを
      読んで各失敗の原因を特定する。
    - `qa.md`、`verdict.json`、スクリーンショットを書く。
-7. **分岐。** pass なら commit して次のスプリントへ。fail なら、新しい generator が
+8. **分岐。** pass なら commit して次のスプリントへ。fail なら、新しい generator が
    **blocking issue だけ**を対象に修正する。
-8. **無限ループせずに止まる。** 次のどれかに当てはまったら、run を止めてあなたに判断を仰ぐ。
+9. **無限ループせずに止まる。** 次のどれかに当てはまったら、run を止めてあなたに判断を仰ぐ。
    - 修正回数を使い切った
    - 同じ blocking issue が3回再発した
    - evaluator が2回 degraded で動いた
-9. **Final assessment。** feature ordering を消化したら、新しい evaluator が、自分で導出した
-   `SPEC-n` 基準を使って `spec.md` に対してプロダクト全体を採点する。fail なら blocking issue に対する
-   ビルドラウンドを回して再評価する。これは最大 `maxFinalQaRounds` ラウンド(デフォルト 5)までで、
-   それでも pass しなければ run を止めてあなたに判断を仰ぐ。**これに pass するまで run は完了しない。**
+10. **Final assessment。** feature ordering を消化し、backlog にもそこへ加える承認済みの項目がなければ、
+    新しい evaluator が、自分で導出した `SPEC-n` 基準を使って `spec.md` に対してプロダクト全体を
+    採点する。fail なら blocking issue に対するビルドラウンドを回して再評価する。これは最大
+    `maxFinalQaRounds` ラウンド(デフォルト 5)までで、それでも pass しなければ run を止めてあなたに
+    判断を仰ぐ。pass なら、まず backlog を確認する。その間に承認された項目があれば、仕様が増え、run は
+    ステップ 1 に戻って新しいスプリントを回し、そのあとプロダクトをもう一度評価する。これは新しい
+    final assessment で、ラウンド数も別に数える。**承認済みでまだ実装していない項目が残っていない
+    状態で final assessment に pass するまで、run は完了しない。**
 
 ### ルーブリック
 
@@ -574,7 +605,7 @@ codex レビューと同じく、このファイルはどちらのエージェ�
 ```
 4 issue(s) recorded: 1 open blocking, 1 open non-blocking, 1 unconfirmed, 1 resolved
 
-Open — in the latest recorded round of its sprint, or of the final assessment
+Open — in the latest recorded round of its sprint, or of its final assessment
   sprint-02/B-1  blocking  rounds 1, 2; last at 461a708
      Cards cannot be dragged between columns
      cause: web/board.js:88 — drop handler reads the column id from the dragged card
@@ -586,19 +617,22 @@ Resolved — blocking, and gone when a later round re-checked it by its repro
 状態はどこにも保存せず、毎回記録から導きます。だから古くなりません。そして、記録が裏づける
 ことだけを言います。
 
-- **open(未解決)** — その issue が、自分のスプリント(または final assessment)の最新のラウンドに
-  ある。
+- **open(未解決)** — その issue が、自分のスプリント(または自分の final assessment)の最新の
+  ラウンドにある。
 - **resolved(解決済み)** — blocking だった issue が、後のラウンドにない。再チェックのラウンドは、
   以前の blocking issue をすべて再現手順で検証し直すので、そこにないことは確認の結果である。
   どのラウンド、どのコミットで消えたかも出す。
 - **unconfirmed(未確認)** — non-blocking だった issue が、後のラウンドにない。non-blocking issue を
   再確認する役は誰にもないので、ないことは修正の証拠にならない。
 
-**issue の id は、1つのスプリント、または final assessment の中でだけ意味を持ちます。** evaluator が
+**issue の id は、1つのスプリント、または1回の final assessment の中でだけ意味を持ちます。** evaluator が
 id を使い回すのは、直前のラウンドから残った欠陥に対してだけで、ほかのスプリントの verdict は
 読みません。スプリント 1 の `B-1` とスプリント 2 の `B-1` は、ラベルが同じだけの別の issue です。
 記録を読む側は、issue をどこで挙がったかと合わせて呼び(`sprint-02/B-1`、`final/B-api-1`)、
 一方を他方の再発として数えることはありません。
+backlog の項目を実装したあとの2回目の final assessment は、それだけで独立した範囲になります
+(`final-2/B-1`)。final のラウンドがどの final assessment に属するかは、`rules.py record` が記録の
+並び順から割り出します。
 
 スプリントの issue は、スプリントが終わった時点のまま残ります。最後の verdict にあった
 non-blocking issue は、何かが見直すまで open のままです。これが「run が知っていたのに直さなかった
@@ -652,6 +686,87 @@ non-blocking issue は、何かが見直すまで open のままです。これ�
 ルールはプロジェクトごとで、`.harness/` の中に置きます。あるコードベースの失敗から学んだルールは、
 別のコードベースでは雑音だからです。ルール、記録、ラウンドに渡された一覧のどれも、エージェントは
 編集できません。
+
+### backlog
+
+`spec.md` は、コードが1行もないうちに書かれます。そのあとで、仕様が扱っていないものが2種類
+出てきます。1つは、run の途中や完了後にあなたが思いつく要件です。もう1つは、エージェントが実装中や
+採点中に突き当たる抜けです。作業の中で決めなければならなかったことについて仕様が何も言っていない、
+あるいは仕様が自己矛盾している、という場合です。どちらも欠陥ではないので、issue の記録には
+入りません。issue とは、プロダクトが仕様の言うことに届いていないことです。ここで届いていないのは
+仕様のほうです。しかも、どちらにもほかに行き場がありませんでした。contract は受諾されたら変えられず、
+スプリントは `spec.md` だけから切り出され、final assessment は `spec.md` だけを採点するからです。
+`.harness/backlog.jsonl` がこの両方を持ち、`scripts/backlog.py` が管理します。
+
+項目が入る経路は2つあります。
+
+- **あなた**が、いつでも `/crystal-harness:backlog <text>` を実行する。スプリントの途中でも、
+  スプリントの合間でも、run が完了したあとでもよい。項目はあなたの言葉のまま記録され、膨らませたり
+  整えたりはしない。あなたが求めた時点で承認済みになる。
+- **エージェント**(generator、evaluator、観点ごとの evaluator)が、ラウンドの `proposals/`
+  ディレクトリにある自分のファイルに提案を書く。内容は、仕様に何と書くべきか、抜けを示すものとして
+  何を見たか、その間どうしたか。証拠のない提案は拒否される。書いたら、手元の contract の作業を
+  続ける。generator は無理のない最小限の判断をして、提案の内容は実装しない。evaluator は、それを
+  issue として挙げることも、それを理由に点を下げることもしない。`backlog.py collect` が、contract が
+  受諾されたあとと、検証を通った verdict が出るたびに、このファイルを記録する。
+
+**提案は、あなたが承認したものだけが仕様に入ります。** 引数なしの `/crystal-harness:backlog` は、
+提案を1件ずつ証拠とともに表示して待ち、あなたが決めたとおりに記録します。あなたが決めなかった提案は、
+待ったままになります。自分の仕様に書き足せるエージェントは、自分の目標を自分で決めていることに
+なります。generator が verdict を書けないのと同じ理由です。オーケストレーターは何も推薦せず、
+何も承認しません。guard は、どちらのエージェントにもこの記録を書かせません。
+
+`backlog.py list` が、各項目が今どの状態にあるかを出します。`/crystal-harness:status` がこれを
+表示し、run は終了時に最初の1行を表示します。
+
+```
+4 backlog item(s): 1 waiting for approval, 1 approved and not yet in the spec, 1 in the spec, 1 rejected
+```
+
+issue と同じく、状態はどこにも保存しません。このファイルは、項目、判断、planner が仕様に書き込んだ
+ことを追記していくだけの記録で、状態はそこから導きます。
+
+- **`proposed`** — エージェントが挙げ、人間がまだ判断していない。この項目には何も起きない。
+- **`approved`** — あなたが求めたか、エージェントの提案をあなたが承認した。まだ `spec.md` には
+  入っていない。
+- **`specified`** — planner が `spec.md` に書き込み、仕様がその項目を id(`BL-3`)で名指ししている。
+  ここから先は、スプリントのループと final assessment が受け持つ。判断で取り除くことはもうできず、
+  変更したければ新しい項目を追加する。
+- **`rejected`** — あなたが却下したか、自分の項目を取り下げた。
+
+**承認済みの項目は、スプリントの境目で、仕様を通ってプロダクトに届きます。** 各スプリントの contract を
+作る前と、final assessment が pass したときに、`backlog.py pending` が承認済みの項目を
+`sprints/NN/backlog-items.json` に書き出します。新しい planner が、仕様とこのファイルを渡されて
+`spec.md` を改訂します。項目の振る舞いと失敗パスをそれぞれふさわしい節に書き、末尾にその項目の id を
+付けた feature ordering の新しいエントリを加えます。既存のエントリの番号は決して振り直しません。
+実装済みのスプリントはその番号で知られているからです。項目を膨らませるのは、実装でき、採点できる
+ようになるところまでです。すでに実装済みの仕様では、変えた行はどれも、final assessment が
+プロダクトに守らせる行になるからです。そのあと `backlog.py specified` は、`spec.md` が id を
+名指ししていない項目を「仕様に入った」と記録することを拒否します。2回目も漏れていれば run は
+止まります。そこから先は、いつもどおり feature ordering からスプリントが切り出され、final assessment は
+その時点の仕様を採点します。仕様は、プロダクトが何であるかを述べる唯一の文書であり続けます。
+contract の中にしかない要件は、決して評価されないからです。
+
+意図的にやらないことが2つあります。
+
+- **進行中のスプリントは決して変えない。** スプリントの途中で承認された項目は、次の境目を待つ。
+  contract は受諾されたら変えられず、目標が動いたスプリントは採点できないから。
+- **境目で承認を求めて止まらない。** 項目を承認したのはあなたである。スプリントのたびにもう一度
+  止まると、人が付いていない run が、すでに下された判断のために立ち往生する。代わりにあなたが
+  受け取るのは、直後のスプリントの報告である。そこには、書き込まれた項目、それが feature ordering の
+  どのエントリになったか、どの項目も触れていないのに planner が変えた仕様の箇所、そのラウンドの
+  エージェントがあなたに残した提案の件数が載る。
+
+**`done` になった run は、閉じたわけではありません。** `done` は final assessment が pass したという
+意味で、作るものがもう残っていないという意味ではありません。項目を追加して、もう一度
+`/crystal-harness:build` を実行してください。項目を仕様に書き込み、新しいスプリントを回し、
+プロダクト全体をもう一度評価します。これは新しい final assessment で、evaluator はその時点の仕様から
+基準を導出し、以前の verdict は渡されません。`maxFinalQaRounds` はその final assessment のラウンド
+だけを数え、その issue は issue の記録の中で独立した範囲になります(`final-2/B-1`)。承認済みの項目が
+何もなければ、同じコマンドは run が完了していると伝えるだけで、すでに pass した final assessment を
+やり直しません。`/crystal-harness:plan` は、もう run に戻る入口ではありません。ビルドを始めた run を
+計画し直すことを拒否します。それをすると、一部ができあがっているプロダクトの上で、run を
+スプリント 1 に戻すことになるからです。
 
 ### 再発した issue の診断
 
@@ -814,8 +929,8 @@ run は `/clear`、クラッシュ、別のマシンへの移動を乗り越え�
 - `lastGoodCommit` が `HEAD` の祖先ではない
 - `phase: "blocked"` である
 
-問題がなければ、final assessment に pass 済みかどうかも含めた再構築のサマリーを表示し、あなたの選択を
-待ちます。
+問題がなければ、final assessment に pass 済みかどうか、backlog にあなたの承認を待っているものがあるか
+どうかも含めた再構築のサマリーを表示し、あなたの選択を待ちます。
 
 `journal.md` は、状態の再構築には意図的に*使いません*。人間向けのログで、すでに覆った決定も含んでいる
 からです。
@@ -860,14 +975,16 @@ run は `/clear`、クラッシュ、別のマシンへの移動を乗り越え�
 
 **3. planner。** 上の2つより長く必要な部品です。スコープ不足は、モデルの能力ではなく「プロンプトが何を
 求めたか」の失敗だからです。フラグはありません。外すなら、`/crystal-harness:plan` を使うのをやめて
-`spec.md` を自分で書いてください。
+`spec.md` を自分で書いてください。その場合 planner が動くのは、backlog に仕様へ書き込む承認済みの
+項目があるときだけになります。
 
 *外してよい信号:* spec をほとんど手直ししていない。1行のアイデアをそのまま渡された generator が、
 planner が出すのと同じ機能一覧を作る。
 
 **4. final assessment — 最後まで残してください。** generator が作成に一切関わっていない基準で採点する
 唯一のチェックです。コストは、最初のラウンドで pass すれば run ごとに evaluator 1回分です。fail した
-ラウンドごとに修正と再評価が1回ずつ加わり、`maxFinalQaRounds` が上限になります。
+ラウンドごとに修正と再評価が1回ずつ加わり、`maxFinalQaRounds` が上限になります。backlog によって
+仕様が増えた run は、新しいスプリントのあとでこのコストをもう一度払います。
 
 **以上すべてについての注意: n = 1 です。** 仕様1つ、run 1回、モデル1つの結果にすぎません。この
 プラグインが出荷時に変えたデフォルトを自分のプロジェクトで信用する前に、この節を読み返すだけでなく、
@@ -932,7 +1049,7 @@ verdict が、同じビルドに対して1体の evaluator が返すものと変
 crystal-harness/
 ├── .claude-plugin/plugin.json
 ├── agents/{harness-planner, harness-generator, harness-evaluator, harness-investigator}.md
-├── commands/{init,plan,build,qa,resume,status,rules}.md
+├── commands/{init,plan,build,qa,resume,status,rules,backlog}.md
 ├── skills/
 │   ├── harness-protocol/SKILL.md        # .harness/ の約束事、2つの JSON Schema、handoff テンプレート、台帳
 │   ├── evaluation-lenses/SKILL.md       # 4つの観点、観点ごとの verdict ファイル、issue の再現
@@ -954,6 +1071,7 @@ crystal-harness/
 │   ├── team_build.py                    # 分担表: 検査、有効化、builder ごとのコミット、後始末の検査、名前のゲート
 │   ├── returned_files.py                # 差し戻されたファイル: SubagentStop での保存、place、notes-path
 │   ├── rules.py                         # issue の記録、各 issue のその後、スプリントに渡す既知の issue、ルールの候補、承認済みルール、diff が当たるルールの判定
+│   ├── backlog.py                       # 仕様にまだ書かれていないこと: 人間が追加した項目、エージェントが残した提案、人間の判断、planner に渡す一覧、spec.md が各項目を名指ししているかの確認
 │   ├── validate_verdict.py              # verdict.json のスキーマ + モードごとに pass が意味してよいこと
 │   ├── validate_contract.py             # contract.md の基準数の上限、スコープの大きさ、ID の整合性、既知の issue の扱いの明記
 │   ├── codex_review.py                  # codex プラグインを探し、diff をレビューし、codex-review.md を書く
@@ -966,6 +1084,7 @@ crystal-harness/
 │   ├── test_merge_verdicts.py
 │   ├── test_team_build.py
 │   ├── test_rules.py
+│   ├── test_backlog.py
 │   ├── test_returned_files.py
 │   └── test_subagent_filenames.py
 ├── .mcp.json                            # Playwright MCP
@@ -988,16 +1107,19 @@ python3 crystal-harness/scripts/test_test_changes.py
 python3 crystal-harness/scripts/test_merge_verdicts.py
 python3 crystal-harness/scripts/test_team_build.py
 python3 crystal-harness/scripts/test_rules.py
+python3 crystal-harness/scripts/test_backlog.py
 python3 crystal-harness/scripts/test_returned_files.py
 python3 crystal-harness/scripts/test_subagent_filenames.py
 ```
 
 フレームワークも依存ライブラリも不要です。
 
-**担当範囲の guard に 136 ケース**: Claude Code が実際に送ってくる名前空間付きの `agent_type`、
+**担当範囲の guard に 160 ケース**: Claude Code が実際に送ってくる名前空間付きの `agent_type`、
 2つの拒否ポリシー、両エージェントを拒否する `codex-review.md` と `test-changes.json` の行、
 観点ごとのファイル、コスト台帳、自分の担当パスに留められ作業ツリー全体に効く git コマンドを
 禁じられた builder、自分の調査結果だけを書ける調査役、プロジェクトルール、
+どちらのエージェントも書けない backlog の記録と planner に渡す一覧、各エージェントが自分の名前の
+ものだけを書ける提案ファイル、
 `build-notes.md` と旧名 `report.md` の両方で守られる generator の報告、`reports/builder-<name>.md`
 だけを書ける builder の報告、どのエージェントも書けない captures、
 2つの抜け道(`..` によるディレクトリ遡りと `.harness/` 内に仕込んだシンボリックリンク)、大文字小文字の
@@ -1045,8 +1167,10 @@ skip、`.only`、`xfail`、テストコマンドの差し替えや削除、テ�
 いること、スクリプト間で名前が一致していること、拒否された書き込みを Bash で回り込めと指示する
 プロンプトが残っていないことも確かめる。
 
-**issue の記録とプロジェクトルールに 68 ケース**: 同じラウンドを2回記録しても記録が倍にならないこと、
-2つのスプリントの同じ id を別の issue として扱うこと、何をもって「戻ってきた」とするか、記録が何を
+**issue の記録とプロジェクトルールに 80 ケース**: 同じラウンドを2回記録しても記録が倍にならないこと、
+2つのスプリントの同じ id を別の issue として扱うこと、2回目の final assessment が独立した範囲に
+なること(そこでの同じ id は戻ってきた issue ではなく別の issue であり、記録し直したラウンドは元の
+final assessment に留まる)、何をもって「戻ってきた」とするか、記録が何を
 「解決済み」と呼んでよいか(issue を挙げなかったラウンドが前のラウンドの issue を解消すること、
 non-blocking issue を修正済みと呼ばないこと、ラウンドの行がなかった頃の記録の読み方)、
 次のスプリントに何を渡すか、引き受けた issue は名指しされた基準がすべて pass したときだけ閉じ、
@@ -1055,13 +1179,23 @@ non-blocking issue を修正済みと呼ばないこと、ラウンドの行が�
 `.harness/rules.json` に書かれたルール自身のキーワードが、追加した瞬間にそのルールを発火させない
 ことも含む。
 
+**backlog に 60 ケース**: 人間が追加した項目が、求めた時点で承認済みになること、その文面をファイルから
+取り、引用符・バッククォート・`$(…)` も含めて書かれたとおりに記録すること、大文字小文字や空白だけを
+変えた同じ依頼では何も追加されないこと、エージェントの提案が人間の判断を待ち、誰が、どの観点で、
+どのスプリントまたは final のラウンドで挙げたかが刻まれること、提案ファイルが読めない、証拠がない、
+自分で status を持ち込んでいる、誰も書かない名前が付いている、のいずれかならファイル全体を拒否し、
+隣にある正常なファイルは記録すること、最後の判断が勝つこと、未知の id があれば呼び出し全体が
+失敗すること、`pending` が渡すのは承認済みの項目だけで、未判断の提案は決して渡さないこと、
+`specified` が、`spec.md` の名指ししていない項目を拒否すること(仕様にある `BL-20` は `BL-2` ではない)、
+判断がすでに仕様に入った項目を取り消さないこと、壊れた記録の行を読み飛ばすこと。
+
 **コスト台帳に 51 ケース**: 最後の1リクエストではなく全リクエストを合計すること、hook の開始後に
 transcript へ届いた最後の応答も数えること、ストリームで複数行に
 分かれた応答を1回だけ数えること、複数回停止したエージェントのスナップショットを加算せず置き換えること、
 hook がどんな不正な入力でも exit 0 で終わり、読めない transcript をゼロではなく `null` として記録
 すること、0.10.0 より前の `state.json` のエントリをトークン合計に入れないこと。
 
-プロンプトではなくこの11個をテストしているのは、この11個が*気づかれないまま*壊れるからです
+プロンプトではなくこの12個をテストしているのは、この12個が*気づかれないまま*壊れるからです
 (最後の1つは例外的にプロンプトを検査しますが、それはプロンプトのこの性質が同じように気づかれないまま
 壊れるからです)。
 
@@ -1080,6 +1214,8 @@ hook がどんな不正な入力でも exit 0 で終わり、読めない transc
 - 統合が甘くなると、主張より少ししか測っていないラウンドが pass に見える。
 - ルールの判定がルールを発火させなくなると、そのルールが尋ねるはずだった問いを、evaluator は
   二度と尋ねられない。
+- backlog が、`spec.md` の名指ししていない項目を「仕様に入った」と記録すると、人間が承認したものが
+  二度と渡されず、実装もされない。
 - 分担表の validator が重なったパスを受け入れるようになっても、ビルドは完了する。ただし、ある
   builder の成果が別の builder の成果で置き換えられている。
 

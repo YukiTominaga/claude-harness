@@ -37,7 +37,8 @@ Target, from `$1`:
    Read the returned `verdict.json`, validate it with `validate_verdict.py` —
    never by eye — append a journal entry, append the round to `state.json`
    (`sprints[].verdicts` or `finalRounds`) **including its
-   `environment.verificationMode`**. The evaluator's cost is already in
+   `environment.verificationMode`**, and for a final round the `assessment` of
+   the last entry already in `finalRounds` (1 if there is none). The evaluator's cost is already in
    `ledger.jsonl` — the `SubagentStop` hook recorded it — so do not append one, and
    do not quote `subagent_tokens` from the Agent result.
    The summary is the only per-round history: the next round overwrites this

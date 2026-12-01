@@ -1,5 +1,5 @@
 ---
-description: Print the current harness phase, sprint and final-round tables with score trends, the cost ledger, open blocking issues, and what became of every issue the run raised.
+description: Print the current harness phase, sprint and final-round tables with score trends, the cost ledger, open blocking issues, what became of every issue the run raised, and the backlog.
 allowed-tools: Read, Glob, Grep, Bash
 ---
 
@@ -38,7 +38,10 @@ latest round. A summary written before this field existed has no mode; print `?`
 rather than assuming one. Mark any score below a threshold that applied in that mode (PD/Fn/Ds/Or ≥ 4, Cr/CQ ≥ 3). Render a waived
 dimension as `—`, never as a number and never as a zero: a `headless` row with
 three dashes and a `browser` row with three fours are not comparable, and a reader
-must not be able to mistake one for the other. Say in one line whether the sequence
+must not be able to mistake one for the other. If `finalRounds` has more than one
+`assessment` — the run went back to sprints for backlog items and was assessed
+again — group the final rows by assessment and say so: the scores of two
+assessments are graded against two different specs. Say in one line whether the sequence
 is improving, plateauing, or regressing — that is the signal for whether another
 round is worth its cost. If the modes differ across rows, say that too, because a
 trend across mixed modes is not a trend.
@@ -105,6 +108,23 @@ including a closing note about rounds recorded by an older version.
 The section above shows what blocks the run now. This one is the record of what
 was found over the whole run, and it is where a non-blocking issue nobody picked
 up stays visible after the run is done.
+
+## Backlog
+
+Run the plugin's reader and print its output verbatim:
+
+```
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/backlog.py" list
+```
+
+It lists what the product should also do that was found after the spec was
+written — requirements the human added and gaps agents proposed — and where each
+stands: waiting for approval, approved and not yet in the spec, in the spec, or
+rejected. If anything is waiting for approval, say that nothing happens to it
+until the human decides, with `/crystal-harness:backlog`. If anything is approved
+and not yet in the spec, say when it goes in: before the next sprint is
+contracted, or — if `phase` is `done` — the next time `/crystal-harness:build`
+runs.
 
 ## Next action
 

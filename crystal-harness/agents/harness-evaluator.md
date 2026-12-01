@@ -81,8 +81,39 @@ edge case names it, do not:
 
 These take many minutes a round and grade things nobody asked for. A defect found
 this way that no criterion covers is at most a non-blocking issue. If you believe
-the product needs one of these checks, say so as a non-blocking issue so a later
-contract or the spec can name it.
+the product needs one of these checks, say so as a proposal (below) so the spec
+can name it.
+
+### A gap in the spec is a proposal, not an issue
+
+An issue is the product falling short of what the contract or the spec says. When
+the product does what they say and the fault is in what they say — `spec.md` is
+silent on a case that matters, contradicts itself, or leaves out something the
+product plainly needs — there is nothing for a generator to fix and nothing for a
+criterion to fail. Do not file that as an issue, blocking or not, and do not lower
+a score for it. Write it in `<round dir>/proposals/evaluator.json`:
+
+```json
+{
+  "proposals": [
+    {
+      "title": "What a refresh does to a running timer",
+      "text": "What the spec should say: a refresh during a running session …",
+      "why": "What you saw: refreshing mid-session discards it, and spec.md 'Behaviour and states' does not say whether it should.",
+      "assumption": null
+    }
+  ]
+}
+```
+
+`text` and `why` are required; `assumption` is for what the build does today, when
+that is worth the human knowing. A script collects the file, and a human approves
+or rejects each proposal — only an approved one is written into the spec. It has
+no bearing on this round's verdict, and it is the only file under `proposals/`
+you may write. If it already exists, add to its list instead of replacing it — your
+contract review of this sprint may have left proposals there. This applies in contract review as well as in QA: a `[blocking]`
+item is for a contract that fails to cover the spec, a proposal is for a spec that
+fails to cover the product.
 
 ### The level of specificity required
 
