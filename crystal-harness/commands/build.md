@@ -525,10 +525,23 @@ and do the normal build step. Never treat that as an error.
    edit that file yourself.
 8. Run the project's `commands.build` and `commands.test` once and note the
    literal outcome in the journal — the builders tested their own parts, and this
-   is the first time the whole has been run. Then continue with the round as
-   usual (codex review, test changes, context reset, evaluation). A red build or
-   suite here goes to the evaluator like any other state of the tree; do not send
-   the builders back in.
+   is the first time the whole has been run. A red build or suite here goes to
+   the evaluator like any other state of the tree; do not send the builders back
+   in.
+9. **Reported issues, if the round has any.** The builders were not given the
+   round's `reported-issues.json`: no split plan says whose a report is, and a
+   defect the human found does not respect the seams the plan drew. If that file
+   exists, spawn **one fresh `harness-generator`, without a `name`**, now that
+   the team has stood down and the split plan is no longer active. Give it
+   `config.json`, `spec.md`, the contract and the file, and the instruction to
+   work the reported issues only. It commits its fixes and **adds** a "Reported
+   issues" section to the `build-notes.md` that `team_build.py report` wrote — it
+   does not rewrite what the builders reported. Without this step the evaluator
+   would be answering for defects nobody was asked to fix, and the round would
+   fail on them every time.
+
+Then continue with the round as usual (codex review, test changes, context reset,
+evaluation).
 
 Builders are teammates, so they are not reused: a later round's build, if it is a
 team build, starts from a new split plan and new builders.
@@ -685,9 +698,9 @@ often noticed.
 Set `phase: "building"` and `currentRound: 1`. Hand over the open reports from the
 human to `.harness/sprints/NN/reported-issues.json` ("Issues the human reported");
 if that writes a file, the building generator gets its path beside the contract.
-(In a team build the builders are not given it: no split plan says whose a report
-is. The evaluator still answers for each, and whatever is still present is fixed
-in the revision, by the one generator.) If `harness.teamBuild` is `true`, run
+(In a team build the builders are not given it; one generator works the reported
+issues after the team has stood down — step 9 of "Team build".) If
+`harness.teamBuild` is `true`, run
 "Team build" above for this sprint — the contract's pinned interfaces are the
 starting point for the split plan's — and continue from the next step. Otherwise
 spawn a **fresh `harness-generator`**

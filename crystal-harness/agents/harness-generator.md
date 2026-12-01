@@ -119,6 +119,14 @@ Account for every report under "Reported issues" in `build-notes.md`. You may no
 edit `reported-issues.json`, and nothing you write marks a report fixed: that is
 the evaluator's finding.
 
+**After a team build**, you may be spawned for the reported issues alone: the
+builders have finished and stood down, and were not given the reports. The sprint
+is already built — do not rebuild or restructure what the builders made, and do
+not take up the contract's scope again. Fix the reported issues, commit, run the
+whole build and test suite, and add the "Reported issues" section to the end of
+the existing `build-notes.md` with `Edit`. That file holds the builders' own
+reports, joined by a script; leave every line of them as it is.
+
 ## Scope
 
 Deliver what the contract asks for, at the scope it specifies. Make routine judgment

@@ -850,9 +850,9 @@ the round's evaluator has to answer for every one in the verdict
 out, and a pass while one is `present`. Nothing is carried from an earlier round:
 a report is exercised again in every round that has it. In parallel evaluation the
 lens that owns the criteria answers. In a team build the builders are not given
-the list, because no split plan says whose a report is; the evaluator still
-answers for each, and what is still present goes to the one generator that
-revises. The guard keeps both agents out of the log and out of the list a round
+the list, because no split plan says whose a report is; once the team has stood
+down, one generator works the reported issues before the round is evaluated.
+The guard keeps both agents out of the log and out of the list a round
 was handed.
 
 **Only an evaluator's observation resolves a report** — not the generator's notes,
