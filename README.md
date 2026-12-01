@@ -82,15 +82,17 @@ Skills each role loads: `harness-protocol` (everyone who touches `.harness/`),
 
 ### Who produces what, and who consumes it
 
-The default mode (`useSprints: false`). Solid arrows are files; the label on each
-agent is what it decides.
+One round of a sprint: build, then grade. Solid arrows are files; the label on each
+agent is what it decides. A pass leads to the next sprint or, after the last
+sprint, to the final assessment.
 
 ```mermaid
 flowchart LR
     idea(["one-line idea"]) --> planner
     planner["harness-planner<br/><i>decides: scope</i>"] --> spec[/"spec.md"/]
     spec --> hgate{"👤 approve spec"}
-    hgate --> gen
+    hgate --> ct[/"contract.md<br/>(next diagram)"/]
+    ct --> gen
 
     gen["harness-generator<br/><i>decides: how to build</i>"] --> code[/"app code + commits"/]
     gen --> notes[/"build-notes.md"/]
@@ -98,20 +100,20 @@ flowchart LR
     code --> codex["codex review<br/><i>raises findings</i>"]
     codex --> cr[/"codex-review.md"/]
 
-    spec & code & notes & cr --> evalr["harness-evaluator<br/><i>decides: pass / fail</i>"]
+    spec & ct & code & notes & cr --> evalr["harness-evaluator<br/><i>decides: pass / fail</i>"]
     evalr --> qa[/"qa.md"/]
     evalr --> vj[/"verdict.json"/]
 
     vj --> vv{"validate_verdict.py<br/>is this pass allowed?"}
     vv -- "violations → send back once" --> evalr
     vv -- valid --> branch{"Orchestrator<br/>overall?"}
-    branch -- "pass" --> done(["phase: done"])
+    branch -- "pass" --> next(["next sprint, or after the last one<br/>the final assessment"])
     branch -- "fail → blocking issues only" --> gen
     branch -- "stopping rule hit" --> blocked(["👤 phase: blocked"])
 ```
 
-With `useSprints: true`, a contract negotiation is inserted before each build, and
-the loop above runs per sprint before a final assessment over the whole spec:
+The whole run: a contract is negotiated before each sprint's build, the loop above
+runs per sprint, and a final assessment over the whole spec ends the run:
 
 ```mermaid
 flowchart LR
@@ -125,6 +127,8 @@ flowchart LR
     g2 --> loop["codex → evaluator QA →<br/>validate → pass / revise"]
     loop -- "pass, next sprint" --> g1
     loop -- "feature ordering done" --> final["final assessment<br/>evaluator derives SPEC-n from spec.md"]
+    final -- "fail → fix blocking issues,<br/>re-assess" --> final
+    final -- "pass" --> done(["phase: done"])
 ```
 
 Two more pieces sit beside the loop. A fourth agent, `harness-investigator`, is
@@ -133,9 +137,9 @@ came back before the generator tries again. And `rules.py` keeps what the projec
 evaluators have learned — an issue log, and human-approved rules that later rounds
 are checked against.
 
-With `teamBuild: true` the single generator of the first build becomes up to three
-`builder-<name>` teammates working at once, each confined by the guard to the
-paths a validated split plan gives it; `team_build.py` validates the plan, makes
+With `teamBuild: true` the single generator of a sprint's first build becomes up
+to three `builder-<name>` teammates working at once, each confined by the guard to
+the paths a validated split plan gives it; `team_build.py` validates the plan, makes
 each builder's commits, and checks what they left. Fixes after a failed round
 still go to one generator.
 
