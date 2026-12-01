@@ -94,6 +94,31 @@ you commit through `team_build.py`, not `git commit`.
   `build-notes.md` — the evaluator needs to know what you already established so it does
   not spend a cycle re-discovering it.
 
+## Issues the human reported
+
+If your prompt names a `reported-issues.json`, the human found those defects by
+using the product. They are work this round has to do, in addition to the contract
+(or, in a final round, in addition to the verdict's blocking issues) — the
+evaluator answers for every one of them, and a report that is still present fails
+the round.
+
+Treat each like a blocking issue that arrived without a diagnosis. The report is
+in the human's words: it may have no steps and no cause. **Reproduce it first.**
+Then find the cause and fix the kind, not the line. `lastSeen`, when it is there,
+is what the previous evaluator observed.
+
+Two cases where you change nothing, and say so:
+
+- **You cannot reproduce it.** Do not patch speculatively. Say what you tried.
+- **The behaviour is what `spec.md` says.** Then it is not a defect, and changing
+  it would make the product contradict its spec. Leave it and name the section.
+  The evaluator will send it back to the human, who can ask for the change through
+  the backlog.
+
+Account for every report under "Reported issues" in `build-notes.md`. You may not
+edit `reported-issues.json`, and nothing you write marks a report fixed: that is
+the evaluator's finding.
+
 ## Scope
 
 Deliver what the contract asks for, at the scope it specifies. Make routine judgment
@@ -258,6 +283,11 @@ server start. Paste the failing output if anything failed.>
 
 ## Blocking issues addressed (revisions only)
 <Issue id → what changed → how I reproduced it before and confirmed after.>
+
+## Reported issues (only when you were given a reported-issues.json)
+<Every ref in the file → what changed and how I reproduced it before and
+confirmed after; or could not reproduce, with what I tried; or left as it is
+because spec.md says so, with the section.>
 
 ## Blocking issues not addressed (revisions only)
 <Issue id → why. Could not reproduce / disagree with the criterion / needs a

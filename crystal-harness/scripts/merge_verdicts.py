@@ -64,12 +64,12 @@ LENSES = {
     "api": {
         "dimensions": ("productDepth", "functionality"),
         "env_required": ("apiVerified", "persistenceVerified"),
-        "env_allowed": ("apiVerified", "persistenceVerified", "appUrl", "apiUrl", "rulesChecked"),
+        "env_allowed": ("apiVerified", "persistenceVerified", "appUrl", "apiUrl", "rulesChecked", "reportedIssues"),
     },
     "screen": {
         "dimensions": ("productDepth", "functionality", "design", "originality", "craft"),
         "env_required": ("verificationMode", "playwrightAvailable"),
-        "env_allowed": ("verificationMode", "playwrightAvailable", "degradedReason", "appUrl"),
+        "env_allowed": ("verificationMode", "playwrightAvailable", "degradedReason", "appUrl", "reportedIssues"),
     },
     "code": {
         "dimensions": ("codeQuality",),
@@ -226,6 +226,16 @@ def validate_lens(name, data, expect, owner, headless):
             problem(where, "environment.rulesChecked must be an array of rule ids")
         if "codexReview" in env and env["codexReview"] not in ("confirmed", "present", "absent"):
             problem(where, 'environment.codexReview must be "confirmed", "present" or "absent"')
+        if "reportedIssues" in env:
+            # What the human reported is answered for once, by the lens that owns
+            # the criteria — the one that sees the product the way a user does.
+            if name != owner:
+                problem(where, f"only the {owner} lens answers for reported issues; this lens must leave environment.reportedIssues out")
+            else:
+                blocking = data.get("blockingIssues")
+                ids = {i.get("id") for i in (blocking if isinstance(blocking, list) else []) if isinstance(i, dict)}
+                for message in vv_errors(vv.check_reported_shape, env, ids):
+                    problem(where, message)
         if name == "screen":
             mode = env.get("verificationMode")
             if mode not in ("browser", "degraded"):
@@ -346,6 +356,8 @@ def merge(lens_data, lenses, expect, reproductions):
     }
     if "rulesChecked" in env_of["api"]:
         environment["rulesChecked"] = env_of["api"]["rulesChecked"]
+    if "reportedIssues" in env_of[owner]:
+        environment["reportedIssues"] = env_of[owner]["reportedIssues"]
 
     overall = "pass" if all(lens_data[name]["lensVerdict"] == "pass" for name in lenses) else "fail"
     verdict = {

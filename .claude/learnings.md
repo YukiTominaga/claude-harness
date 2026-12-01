@@ -359,3 +359,21 @@ designed to need several steps. Claude Code 2.1.330, evaluator effort `high` thr
   evaluator numbers issues from `B-1` again. Same trap as sprints in 0.17.0, one level up:
   each assessment is its own scope, derived from the order of the log.
 - None of this has been through a real run yet. The scripts are tested; the prompts are not.
+
+## 2026-12-01: a way for the human to report a defect (0.21.0)
+
+- A defect and a backlog item go opposite ways: the backlog changes the spec so the
+  product can follow, a defect leaves the spec alone and changes the product. Routing a
+  bug through the spec would mean amending it to say what it already says.
+- The human's report starts the work; it does not end it. The next verdict has to answer
+  for every handed report — fixed, present, returned — and only an evaluator's `fixed`
+  resolves one. There is no command that marks a report fixed.
+- `returned` is what keeps the loop from running forever on something that is not a
+  defect: as specified, unintelligible, or not exercisable without a browser. It goes back
+  to the human and is not handed over again.
+- After `done`, a report reopens the assessment that passed (one fix, one re-check)
+  instead of starting a sprint. A whole contract and a fresh assessment for one bug is the
+  cost that would keep people from reporting.
+- The log is a file of its own, append-only: it is written from another session while a
+  build may be rewriting `issues.jsonl`.
+- As with the backlog: scripts tested, prompts not yet run.

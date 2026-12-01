@@ -15,6 +15,10 @@ says.
 Read the `crystal-harness:harness-protocol` skill. Require `.harness/state.json`;
 without it, say so and point at `/crystal-harness:init`.
 
+This is for what the spec does not say. Something that is broken — the product
+not doing what the spec does say — is reported with `/crystal-harness:issue`
+instead, and is fixed without changing the spec.
+
 This command never changes `phase`, never edits `spec.md`, and never starts a
 build. It can be run at any time, including while a sprint is in progress in
 another session: an item recorded now waits for that sprint to end.

@@ -44,6 +44,9 @@ ORCHESTRATOR_LEAVES = (
     # What the product should also do, and the human's decisions on it. An agent
     # that could write here could approve its own proposal.
     "backlog.jsonl",
+    # Defects the human reported, and what each verdict said became of them. A
+    # generator that could write here could mark its own fix as verified.
+    "reported-issues.jsonl",
 )
 # A team build runs several generators at once as agent-team teammates. Hooks see
 # a teammate under the NAME the lead gave it, not its agent type, so a builder is
@@ -89,7 +92,14 @@ KNOWN_ISSUES_LEAF = "known-issues.json"
 # (scripts/backlog.py pending). It is the human's decisions, written down; an
 # agent that could edit it could put an item into the spec nobody approved.
 BACKLOG_ITEMS_LEAF = "backlog-items.json"
-COMMISSIONED_LEAVES = (CODEX_REVIEW_LEAF, TEST_CHANGES_LEAF, RULES_TO_CHECK_LEAF, KNOWN_ISSUES_LEAF, BACKLOG_ITEMS_LEAF)
+# The open reports from the human, handed to a round (scripts/reported_issues.py
+# hand). validate_verdict.py holds the verdict to this list, so an agent that
+# could edit it could drop the report it would rather not answer for.
+REPORTED_ISSUES_LEAF = "reported-issues.json"
+COMMISSIONED_LEAVES = (
+    CODEX_REVIEW_LEAF, TEST_CHANGES_LEAF, RULES_TO_CHECK_LEAF, KNOWN_ISSUES_LEAF, BACKLOG_ITEMS_LEAF,
+    REPORTED_ISSUES_LEAF,
+)
 # <round dir>/proposals/ is where an agent says the spec is missing something.
 # One file per author — generator.json, evaluator.json, evaluator-<lens>.json —
 # and each may write only its own, so no agent can speak in another's name.
@@ -210,7 +220,7 @@ def is_verdict_artifact(parts):
 
 
 def is_commissioned(parts):
-    """.harness/{sprints,final}/NN/{codex-review.md,test-changes.json,rules-to-check.json,known-issues.json,backlog-items.json}"""
+    """.harness/{sprints,final}/NN/{codex-review.md,test-changes.json,rules-to-check.json,known-issues.json,backlog-items.json,reported-issues.json}"""
     return (
         len(parts) == 4
         and parts[0] == ".harness"

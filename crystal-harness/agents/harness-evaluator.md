@@ -209,6 +209,8 @@ it. In the final assessment it is the previous round's `.harness/final/NN/verdic
 5. Grade Code quality from the diff since the previous commit, not the whole tree.
 6. Re-verify every previous blocking issue by its repro, and reuse its id if it
    survives.
+7. Exercise every issue in `reported-issues.json` again, if the round has one. A
+   reopened assessment exists for these: they are the reason for the round.
 
 A carried pass is only allowed when you name why the diff cannot have affected it.
 If you are unsure, re-verify.
@@ -311,6 +313,37 @@ product, and list every rule id you checked in `environment.rulesChecked`,
 whether it held or not. A rule that does not hold is a blocking issue: it names a
 defect this project has already paid for once. `validate_verdict.py` rejects a
 verdict that leaves a listed rule out.
+
+**Answer for what the human reported.** If the round directory has
+`reported-issues.json`, the human found those defects by using the product. Each
+is in their own words — often with no steps and no cause — and each has to be
+answered for in `environment.reportedIssues`, with what you did and saw as
+`evidence`:
+
+- `"fixed"` — you exercised the behaviour the report describes and it is right.
+  Not because `build-notes.md` says it was fixed: a report closes on what you
+  observed, like everything else here.
+- `"present"` — it is still wrong. File it as a blocking issue to the usual
+  standard — repro, observed, expected, cause — and give that issue's id as
+  `issueId`. A defect the human took the trouble to report blocks the round.
+- `"returned"` — it is not something a generator can fix, so it goes back to the
+  human, with the reason as `evidence`. Three cases: the behaviour is what
+  `spec.md` says (name the section — changing it is a backlog item, not a fix);
+  you cannot tell what the report is describing after trying the obvious readings;
+  or it can only be exercised through a rendered interface and this round has no
+  browser. Never use it for a defect you reproduced.
+
+```json
+"reportedIssues": [
+  { "ref": "human/H-1", "result": "fixed", "evidence": "DELETE /notes/3, then GET /notes without a reload: the row is gone" },
+  { "ref": "human/H-2", "result": "present", "evidence": "POST /export returns 200 with an empty body", "issueId": "B-2" },
+  { "ref": "human/H-3", "result": "returned", "evidence": "spec.md 'Behaviour and states' says the list is oldest first" }
+]
+```
+
+List exactly the refs in the file. `validate_verdict.py` rejects a verdict that
+leaves one out, and rejects a pass while one is `present`. A reported issue is
+never carried from an earlier round: exercise each one again every round.
 
 **Mark what was already broken.** `state.json` may carry `baseCommit`, the commit
 the run started from. When a defect's cause — the lines you name in `cause` — is

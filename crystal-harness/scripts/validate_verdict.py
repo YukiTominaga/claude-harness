@@ -23,9 +23,15 @@ And given `--rules <report>` (the output of `rules.py match`), it requires the
 verdict to account for every project rule the round's diff triggered. A rule the
 evaluator was handed and did not report on is a check that did not happen.
 
+And given `--reported <file>` (the output of `reported_issues.py hand`), it
+requires the verdict to say of every defect the human reported what became of it
+— fixed, still present, or returned to the human — and rejects a pass while one
+is still present. A report nobody answered for is a report that was dropped.
+
 Usage:
     python3 validate_verdict.py .harness/sprints/03/verdict.json
     python3 validate_verdict.py .harness/final/02/verdict.json --rules .harness/final/02/rules-to-check.json
+    python3 validate_verdict.py .harness/sprints/03/verdict.json --reported .harness/sprints/03/reported-issues.json
     python3 validate_verdict.py .harness/final/02/verdict.json \
         --test-changes .harness/final/02/test-changes.json
 
@@ -66,7 +72,11 @@ ENV_REQUIRED = ("verificationMode", "playwrightAvailable", "degraded")
 ENV_ALLOWED = set(ENV_REQUIRED) | {
     "degradedReason", "appUrl", "apiUrl", "apiVerified", "persistenceVerified",
     "testsVerified", "codexReview", "testChanges", "lenses", "rulesChecked",
+    "reportedIssues",
 }
+REPORTED_REQUIRED = ("ref", "result", "evidence")
+REPORTED_ALLOWED = set(REPORTED_REQUIRED) | {"issueId"}
+REPORTED_RESULTS = ("fixed", "present", "returned")
 TEST_CHANGES_VALUES = ("none", "reviewed", "absent", None)
 CARRIED_PREFIX = "carried from round"
 
@@ -303,7 +313,83 @@ def check_rules(env, report_path):
         )
 
 
-USAGE = "usage: validate_verdict.py <verdict.json> [--test-changes <report.json>] [--rules <report.json>]"
+def check_reported_shape(env, blocking_ids):
+    """`environment.reportedIssues`, whenever it is there: what became of each
+    defect the human reported. Checked with or without `--reported`."""
+    listed = env.get("reportedIssues")
+    if listed is None:
+        return
+    path = "$.environment.reportedIssues"
+    if not isinstance(listed, list):
+        err(path, "must be an array")
+        return
+    seen = set()
+    for i, item in enumerate(listed):
+        where = f"{path}[{i}]"
+        if not isinstance(item, dict):
+            err(where, "must be an object")
+            continue
+        check_keys(item, where, REPORTED_REQUIRED, REPORTED_ALLOWED)
+        ref = item.get("ref")
+        if "ref" in item and (not isinstance(ref, str) or not ref.strip()):
+            err(f"{where}.ref", "must be a non-empty string")
+        elif isinstance(ref, str):
+            if ref in seen:
+                err(f"{where}.ref", f"{ref} is listed twice — one result per reported issue")
+            seen.add(ref)
+        result = item.get("result")
+        if "result" in item and result not in REPORTED_RESULTS:
+            err(f"{where}.result", f"must be one of {REPORTED_RESULTS}")
+        evidence = item.get("evidence")
+        if "evidence" in item and (not isinstance(evidence, str) or not evidence.strip()):
+            err(f"{where}.evidence", "must be a non-empty string: what you exercised and saw, or why it goes back to the human")
+        issue_id = item.get("issueId")
+        if result == "present":
+            # Still there means the round has a defect to fix, and the generator
+            # works blocking issues only — so it has to be one.
+            if not isinstance(issue_id, str) or issue_id not in blocking_ids:
+                err(f"{where}.issueId", "must be the id of a blocking issue in this verdict — a reported issue that is still present blocks the round")
+        elif issue_id is not None:
+            err(f"{where}.issueId", f'is only for a result of "present"; this one is {result!r}')
+
+
+def check_reported(verdict, env, report_path):
+    """Every defect the human reported and this round was handed must be accounted for."""
+    try:
+        with open(report_path, "r", encoding="utf-8") as f:
+            report = json.load(f)
+        expected = [item["ref"] for item in report["issues"]]
+        if any(not isinstance(ref, str) for ref in expected):
+            raise ValueError("a ref is not a string")
+    except Exception as exc:  # noqa: BLE001
+        err("--reported", f"could not read {report_path} as a reported-issues hand-over: {exc}")
+        return
+    listed = env.get("reportedIssues") if isinstance(env, dict) else None
+    listed = [item for item in listed if isinstance(item, dict)] if isinstance(listed, list) else []
+    refs = [item.get("ref") for item in listed]
+    missing = [ref for ref in expected if ref not in refs]
+    if missing:
+        err(
+            "$.environment.reportedIssues",
+            f"is missing {', '.join(missing)} — the human reported "
+            f"{'that defect' if len(missing) == 1 else 'those defects'}, and each has to be exercised and answered for",
+        )
+    extra = [ref for ref in refs if ref not in expected]
+    if extra:
+        err(
+            "$.environment.reportedIssues",
+            f"lists {', '.join(str(x) for x in extra)}, which this round was not handed — "
+            "list only the issues in reported-issues.json",
+        )
+    still = [item.get("ref") for item in listed if item.get("result") == "present"]
+    if still and verdict.get("overall") == "pass":
+        err("$.overall", f"is pass but {', '.join(str(x) for x in still)} is still present — a reported issue that is not fixed fails the round")
+
+
+USAGE = (
+    "usage: validate_verdict.py <verdict.json> [--test-changes <report.json>] [--rules <report.json>] "
+    "[--reported <reported-issues.json>]"
+)
 
 
 def take_option(args, name):
@@ -322,7 +408,8 @@ def main():
     args = sys.argv[1:]
     test_changes, ok_a = take_option(args, "--test-changes")
     rules_report, ok_b = take_option(args, "--rules")
-    if not (ok_a and ok_b) or len(args) != 1:
+    reported, ok_c = take_option(args, "--reported")
+    if not (ok_a and ok_b and ok_c) or len(args) != 1:
         print(USAGE, file=sys.stderr)
         return 1
     verdict_path = args[0]
@@ -439,6 +526,13 @@ def main():
         check_test_changes(env, criteria, test_changes)
     if rules_report is not None:
         check_rules(env, rules_report)
+    if isinstance(env, dict):
+        blocking = verdict.get("blockingIssues")
+        check_reported_shape(env, {
+            issue.get("id") for issue in (blocking if isinstance(blocking, list) else []) if isinstance(issue, dict)
+        })
+    if reported is not None:
+        check_reported(verdict, env if isinstance(env, dict) else {}, reported)
 
     if errors:
         for message in errors:

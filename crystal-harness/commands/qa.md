@@ -35,7 +35,9 @@ Target, from `$1`:
    instead of writing it, place it first, exactly as `/crystal-harness:build`'s "A
    file an agent handed back" says — never by copying it out yourself.
    Read the returned `verdict.json`, validate it with `validate_verdict.py` —
-   never by eye — append a journal entry, append the round to `state.json`
+   never by eye, and with `--reported <target dir>/reported-issues.json` when the
+   build loop left that file there (this command hands over no reports itself and
+   records no results for them) — append a journal entry, append the round to `state.json`
    (`sprints[].verdicts` or `finalRounds`) **including its
    `environment.verificationMode`**, and for a final round the `assessment` of
    the last entry already in `finalRounds` (1 if there is none). The evaluator's cost is already in

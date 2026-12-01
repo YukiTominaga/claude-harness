@@ -69,6 +69,8 @@ Print a reconstruction summary and stop for confirmation:
 - `lastGoodCommit` and whether the working tree is clean
 - the first line of `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/backlog.py" list`, and
   whether any item is waiting for the human's approval
+- the first line of `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/reported_issues.py" list`,
+  and whether any report was returned to the human
 
 Ask: continue from "Next action", or roll back to `lastGoodCommit` first?
 

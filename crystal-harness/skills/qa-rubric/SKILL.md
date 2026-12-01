@@ -275,8 +275,9 @@ not a virtue.
 
 **Blocking** — any of: an acceptance criterion marked `fail`; any dimension below a
 threshold that applies in this mode; a console error thrown during a graded flow; a
-write that does not persist; data loss; a navigation dead-end. Blocking issues are
-the *only* thing the generator revises against.
+write that does not persist; data loss; a navigation dead-end; a defect the human
+reported (`reported-issues.json`) that is still present. Blocking issues are the
+*only* thing the generator revises against.
 
 A defect that was already there when the run started is judged by the same test.
 If it makes a criterion or an applicable threshold fail, it is blocking, and it
@@ -411,7 +412,22 @@ JSON Schema (draft 2020-12):
         "codexReview": { "enum": ["confirmed", "present", "absent", null], "description": "confirmed once its findings were checked against the code; present if the file exists but was not usable; absent otherwise" },
         "testChanges": { "enum": ["none", "reviewed", "absent", null], "description": "what the round's test-changes.json said and whether it was read: none = it lists no change to the tests; reviewed = it lists changes and they were checked against the diff; absent = there is no such file" },
         "lenses": { "type": "array", "items": { "type": "string" }, "description": "set by merge_verdicts.py in parallel evaluation: the lenses this verdict was merged from. Absent on a single evaluator's verdict." },
-        "rulesChecked": { "type": "array", "items": { "type": "string" }, "description": "the id of every project rule in this round's rules-to-check.json, each of which was checked in the product. Must list exactly those rules." }
+        "rulesChecked": { "type": "array", "items": { "type": "string" }, "description": "the id of every project rule in this round's rules-to-check.json, each of which was checked in the product. Must list exactly those rules." },
+        "reportedIssues": {
+          "type": "array",
+          "description": "what became of every defect the human reported that this round was handed in reported-issues.json. Must list exactly those refs, each once. Never carried from an earlier round.",
+          "items": {
+            "type": "object",
+            "required": ["ref", "result", "evidence"],
+            "additionalProperties": false,
+            "properties": {
+              "ref": { "type": "string", "description": "the report's ref, e.g. human/H-2" },
+              "result": { "enum": ["fixed", "present", "returned"], "description": "fixed = exercised and right now; present = still wrong, which blocks the round; returned = not a defect a generator can fix (as specified, cannot be told apart from correct behaviour, or not exercisable in this mode), so it goes back to the human" },
+              "evidence": { "type": "string", "description": "what was exercised and observed, or why it is returned" },
+              "issueId": { "type": ["string", "null"], "description": "required when result is present: the id of the blocking issue in this verdict that describes it. Absent otherwise." }
+            }
+          }
+        }
       }
     },
     "evaluatedAt": { "type": "string", "format": "date-time" }
