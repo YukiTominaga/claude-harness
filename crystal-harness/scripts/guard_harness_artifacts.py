@@ -100,6 +100,35 @@ COMMISSIONED_LEAVES = (
     CODEX_REVIEW_LEAF, TEST_CHANGES_LEAF, RULES_TO_CHECK_LEAF, KNOWN_ISSUES_LEAF, BACKLOG_ITEMS_LEAF,
     REPORTED_ISSUES_LEAF,
 )
+# Why the generator may not write a commissioned file, as the refusal tells it.
+# Some are evidence about its diff. The others are lists something is held to —
+# the contract, the spec amendment, the verdict — and each gets its own sentence.
+COMMISSIONED_DEFAULT_REASON = (
+    "The orchestrating command commissions it as independent evidence about your "
+    "diff; writing it yourself would make that evidence your own."
+)
+COMMISSIONED_REASONS = {
+    KNOWN_ISSUES_LEAF: (
+        "The orchestrating command writes it with rules.py carry: it is the list of "
+        "unresolved issues your contract's `## Known issues` section is checked "
+        "against, so editing it would let a contract drop an issue instead of "
+        "answering for it."
+    ),
+    BACKLOG_ITEMS_LEAF: (
+        "The orchestrating command writes it with backlog.py pending: it is the list "
+        "of backlog items a human approved, handed to the planner to amend the spec, "
+        "so editing it would put an item into the spec nobody approved."
+    ),
+    REPORTED_ISSUES_LEAF: (
+        "The orchestrating command writes it with reported_issues.py hand: it is the "
+        "list of defects the human reported that this round's verdict is checked "
+        "against, so editing it would let a report go unanswered."
+    ),
+}
+
+
+def commissioned_reason(leaf):
+    return COMMISSIONED_REASONS.get(leaf, COMMISSIONED_DEFAULT_REASON)
 # <round dir>/proposals/ is where an agent says the spec is missing something.
 # One file per author — generator.json, evaluator.json, evaluator-<lens>.json —
 # and each may write only its own, so no agent can speak in another's name.
@@ -321,9 +350,8 @@ def main():
         for leaf in COMMISSIONED_LEAVES:
             if leaf in lowered:
                 deny(
-                    f"harness-generator may not touch {leaf} through the shell. The "
-                    "orchestrating command commissions it as independent evidence "
-                    "about your diff; read it with Read if you need it."
+                    f"harness-generator may not touch {leaf} through the shell. "
+                    f"{commissioned_reason(leaf)} Read it with Read if you need it."
                 )
         if "backlog.jsonl" in lowered or (".harness" in lowered and f"{PROPOSALS_LEAF}/evaluator" in lowered):
             deny(
@@ -379,10 +407,8 @@ def main():
             )
         if is_commissioned(parts):
             deny(
-                f"harness-generator may not write {rel}. It is independent evidence "
-                "about your own diff, commissioned by the orchestrating command. Writing "
-                "it yourself would make that evidence your own. Read it if you "
-                "are revising."
+                f"harness-generator may not write {rel}. {commissioned_reason(parts[3])} "
+                "Read it with Read if you need it."
             )
         if is_proposal(parts) and not (len(parts) == 5 and parts[4] == GENERATOR_PROPOSALS):
             deny(
