@@ -81,9 +81,17 @@ Rules the merge enforces — get any of them wrong and the round has no verdict:
 | Lens | Dimensions it scores | `environment` keys |
 | --- | --- | --- |
 | `tests` | none — `"scores": {}` | `testsVerified`, `testChanges` |
-| `api` | `productDepth`, `functionality` | `apiVerified`, `persistenceVerified`, optional `appUrl`, `apiUrl`, `rulesChecked` |
+| `api` | `productDepth`, `functionality` | `apiVerified`, `persistenceVerified`, optional `appUrl`, `apiUrl`, `rulesChecked`, and `reportedIssues` when you own the criteria |
 | `code` | `codeQuality` | `codexReview` |
-| `screen` | `productDepth`, `functionality`, `design`, `originality`, `craft` | `verificationMode` (`browser` or `degraded`), `playwrightAvailable`, optional `degradedReason`, `appUrl` |
+| `screen` | `productDepth`, `functionality`, `design`, `originality`, `craft` | `verificationMode` (`browser` or `degraded`), `playwrightAvailable`, optional `degradedReason`, `appUrl`, `reportedIssues` |
+
+**What the human reported belongs to the lens that owns the criteria** — `screen`
+when the browser is enabled, otherwise `api`. If the round directory has
+`reported-issues.json` and you are that lens, answer for every report in
+`environment.reportedIssues` as the evaluator's "Answer for what the human
+reported" says; a report that is still `present` is one of your blocking issues,
+with your lens's id. Any other lens leaves the key out — the merge refuses a
+second answer.
 
 If the `Write` tool is rejected for either file by a policy you did not expect, write
 the identical content with Bash (`cat > … <<'EOF'`). Do not return without both files.

@@ -51,6 +51,7 @@ flowchart TB
         tb["team_build.py<br/>(also a PreToolUse hook)"]
         rl["rules.py"]
         bl["backlog.py"]
+        ri["reported_issues.py"]
         led["ledger.py<br/>(SubagentStop hook)"]
         guard["guard_harness_artifacts.py<br/>(PreToolUse hook)"]
         inject["inject_harness_context.py<br/>(SessionStart hook)"]
@@ -61,9 +62,9 @@ flowchart TB
         codex["codex plugin<br/>openai/codex-plugin-cc — 任意<br/>Claude 以外のモデル、codex_review.py 経由"]
     end
 
-    human -- "config・spec・backlog の項目を承認、<br/>ブロックを解除" --> orch
+    human -- "config・spec・backlog の項目を承認、<br/>欠陥を報告、ブロックを解除" --> orch
     orch -- 起動 --> planner & gen & evalr
-    orch -- 実行 --> vc & vv & mv & tc & tb & rl & bl
+    orch -- 実行 --> vc & vv & mv & tc & tb & rl & bl & ri
     orch -- "codex_review.py を実行" --> codex
     evalr -- "UI を操作<br/>(browserVerification: true)" --> pw
     guard -. "各エージェントの担当外への<br/>書き込みをブロック" .-> gen & evalr
@@ -74,8 +75,8 @@ flowchart TB
 | --- | --- | --- | --- | --- |
 | **オーケストレーター** | メインセッション(モデル固定なし) | `Agent`, `Read`, `Write`, `Bash` など | `state.json`, `handoff.md`, `journal.md`, 成果物の git commit | アプリのコードを書く、採点する、`codex-review.md` を読む・中継する |
 | **harness-planner** | `claude-opus-5-5`, `high` | Read, Grep, Glob, Write, WebSearch, WebFetch | `spec.md` のみ(計画時と、承認済みの backlog の項目を書き込むとき) | 雛形生成、インストール、コードを書く |
-| **harness-generator** | `claude-opus-5-5`, `xhigh` | 上記 + Edit, Bash, Skill, TodoWrite | `contract.md`(草案・修正)、アプリのコードと commit、`build-notes.md`、`proposals/generator.json`(仕様の抜け) | `qa.md`・`verdict.json`・`screenshots/`・`codex-review.md`・backlog を書く、実装後に受け入れ基準を書き換える |
-| **harness-evaluator** | `claude-opus-5-5`, `high` | Read, Grep, Glob, Write, Bash, Skill, Playwright MCP — **Edit はなし** | contract のレビュー欄、`qa.md`, `verdict.json`, `screenshots/`, `proposals/evaluator.json`(仕様の抜け) | `.harness/` の外に書く、`codex-review.md` や backlog を書く |
+| **harness-generator** | `claude-opus-5-5`, `xhigh` | 上記 + Edit, Bash, Skill, TodoWrite | `contract.md`(草案・修正)、アプリのコードと commit、`build-notes.md`、`proposals/generator.json`(仕様の抜け) | `qa.md`・`verdict.json`・`screenshots/`・`codex-review.md`・backlog・報告された不具合を書く、実装後に受け入れ基準を書き換える |
+| **harness-evaluator** | `claude-opus-5-5`, `high` | Read, Grep, Glob, Write, Bash, Skill, Playwright MCP — **Edit はなし** | contract のレビュー欄、`qa.md`, `verdict.json`, `screenshots/`, `proposals/evaluator.json`(仕様の抜け) | `.harness/` の外に書く、`codex-review.md`、backlog、報告された不具合を書く |
 | **codex レビュー** | Codex CLI 側で設定されたモデル(このプラグインでは指定しない) | — | `codex-review.md`(`codex_review.py` 経由) | ラウンドの合否を決める。あくまで判断材料であって判定ではない |
 
 各役割が読み込む skill は、`harness-protocol`(`.harness/` を触る全員)、`sprint-contract`
@@ -116,6 +117,7 @@ flowchart LR
 run 全体の流れです。各スプリントの実装の前に contract の合意が入り、上のループを
 スプリントごとに回し、最後に仕様全体に対する final assessment を行って run が終わります。
 ただし、承認済みの backlog の項目が待っている場合は、仕様が増え、run はスプリントに戻ります。
+run が完了したあとであなたが欠陥を報告すると、スプリントを挟まずに、pass した final assessment を再開します。
 
 ```mermaid
 flowchart LR
@@ -132,6 +134,7 @@ flowchart LR
     final -- "fail → blocking issue を修正して<br/>再評価" --> final
     final -- "pass、承認済みの backlog の項目あり:<br/>planner が仕様を改訂" --> spec
     final -- "pass、承認済みで<br/>待っている項目なし" --> done(["phase: done"])
+    done -- "人間が欠陥を報告:<br/>修正1回、再チェック1回" --> final
 ```
 
 ループの横に、もう2つ部品があります。4つ目のエージェント `harness-investigator` は、任意の
@@ -145,6 +148,15 @@ flowchart LR
 自分の目標を自分で決めていることになるからです。承認済みの項目は、スプリントの境目で planner が
 `spec.md` に書き込み、仕様が各項目を名指ししているかを `backlog.py` が確認します。そのあと、後のスプリントが
 それらを実装してから、プロダクトをもう一度評価します。進行中のスプリントが変更されることはありません。
+
+4つ目は、プロダクトを使って**あなた自身が見つけた欠陥**のためのもので、`/crystal-harness:issue` で
+報告します。欠陥は backlog の項目ではありません。どうなるべきかは仕様がすでに述べているので、仕様は
+変わらず、計画も contract も作りません。`reported_issues.py` が報告をあなたの言葉のまま保持し、open の
+ものを次のビルド(スプリントの最初のビルド、または final のラウンド)に渡します。generator はそれらを
+直すよう指示され、そのラウンドの evaluator は1件ずつ答えなければなりません。答えは、直っている、
+まだ残っている(blocking issue になり、ラウンドは fail)、あなたに差し戻す、のいずれかです。差し戻すのは、
+仕様どおりの振る舞いである、何を指しているのか分からない、その検証モードでは試せない、という場合です。
+報告を解決済みにするのは evaluator の `fixed` だけで、それをするコマンドはありません。
 
 `teamBuild: true` にすると、スプリントの最初のビルドを担当する generator 1体が、同時に動く
 最大3体の `builder-<名前>` の teammate に置き換わります。各 builder は guard によって、検査済みの分担表が
@@ -169,6 +181,7 @@ flowchart LR
 | codex の指摘は本物か | harness-evaluator | コードを読んで確認 | `qa.md` に採用・却下を記録。確認できない指摘は blocking にならない |
 | そのラウンドは合格か | harness-evaluator | アプリを実際に動かす(テスト、API、データストア、有効ならブラウザ)。ルーブリックの6観点を閾値と比較 | `verdict.json`: `pass` / `fail`、スコア、再現手順と原因付きの blocking issue、`verificationMode` |
 | その `pass` は許されるか | `validate_verdict.py` | スキーマ、閾値、モードごとのルール(`degraded` は絶対に pass にならない、headless は何かを実行している必要がある) | 妥当 / 1回差し戻し |
+| 人間が見つけたものは欠陥か、それは直ったか | **人間**が報告する(`/crystal-harness:issue`)。答えるのは harness-evaluator で、generator でもコマンドでもない | 人間自身の言葉と、evaluator がその振る舞いをプロダクト上で実際に試し、`spec.md` と照らした結果 | `fixed` → 解決済み · `present` → blocking issue になり、ラウンドは fail · `returned` → 人間に差し戻し(仕様どおりの振る舞いである、何を指しているのか分からない、このモードでは試せない、のいずれか)。渡された報告を1件でも漏らした verdict と、`present` の報告が残ったままの pass は、`validate_verdict.py` が却下する |
 | 続けるか、修正するか、止めるか | オーケストレーター | verdict と `state.json` 内のカウンタ | 次のスプリント · blocking issue だけ修正 · `blocked`(修正回数の上限、同じ issue の3回再発、`degraded` の2回連続、ラウンド上限のいずれか) |
 | ブロック後に再開するか | **人間** | `blockedReason` と直近の blocking issue | 解除(journal に記録)するか、しないか |
 

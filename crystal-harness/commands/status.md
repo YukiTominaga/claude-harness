@@ -1,5 +1,5 @@
 ---
-description: Print the current harness phase, sprint and final-round tables with score trends, the cost ledger, open blocking issues, what became of every issue the run raised, and the backlog.
+description: Print the current harness phase, sprint and final-round tables with score trends, the cost ledger, open blocking issues, what became of every issue the run raised, the defects the human reported, and the backlog.
 allowed-tools: Read, Glob, Grep, Bash
 ---
 
@@ -108,6 +108,21 @@ including a closing note about rounds recorded by an older version.
 The section above shows what blocks the run now. This one is the record of what
 was found over the whole run, and it is where a non-blocking issue nobody picked
 up stays visible after the run is done.
+
+## Reported by the human
+
+Run the plugin's reader and print its output verbatim:
+
+```
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/reported_issues.py" list
+```
+
+It lists every defect the human reported with `/crystal-harness:issue` and what
+an evaluator found for each: open (handed to the next build), returned to the
+human with the evaluator's reason, resolved, or withdrawn. If anything is open
+and `phase` is `done`, say that `/crystal-harness:build` will fix it and re-check
+the product without starting a sprint. If anything was returned, say that it
+waits for the human, with `/crystal-harness:issue`.
 
 ## Backlog
 

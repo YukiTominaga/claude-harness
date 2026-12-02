@@ -244,6 +244,31 @@ def main():
     finally:
         p.close()
 
+    # What the human reported is answered for by the lens that owns the criteria.
+    reported = [
+        {"ref": "human/H-1", "result": "fixed", "evidence": "DELETE then GET: gone"},
+        {"ref": "human/H-2", "result": "returned", "evidence": "spec.md says oldest first"},
+    ]
+    p = Project()
+    try:
+        p.write_all(api={"environment": {"apiVerified": True, "persistenceVerified": True, "reportedIssues": reported}})
+        proc, v = p.merge()
+        check("headless: the api lens's answers for reported issues reach the merged verdict",
+              proc.returncode == 0 and v and v["environment"].get("reportedIssues") == reported and v["overall"] == "pass" and p.valid(), proc.stdout)
+    finally:
+        p.close()
+    p = Project(browser=True)
+    try:
+        present = [{"ref": "human/H-1", "result": "present", "evidence": "the row stays until reload", "issueId": "B-screen-1"}]
+        p.write_all(screen={"lensVerdict": "fail", "blockingIssues": [issue("B-screen-1")],
+                            "environment": {"verificationMode": "browser", "playwrightAvailable": True, "reportedIssues": present}})
+        proc, v = p.merge()
+        check("browser: the screen lens answers, and a report still present fails the round as that lens's issue",
+              proc.returncode == 0 and v and v["overall"] == "fail" and v["environment"].get("reportedIssues") == present
+              and [i["id"] for i in v["blockingIssues"]] == ["B-screen-1"] and p.valid(), proc.stdout)
+    finally:
+        p.close()
+
     p = Project(round_dir=".harness/sprints/03", round_number=1)
     try:
         p.write_all(api={"criteria": [criterion("AC-1", "pass")]})
@@ -295,6 +320,18 @@ def main():
 
     refused("browser configured but no screen lens means no verdict", missing_screen, "lenses/screen.json: missing", browser=True)
     refused("an unparseable lens file", lambda p: (p.write_all(), p.write("api", "{ not json")), "could not be parsed")
+    refused("reported issues answered by a lens that does not own the criteria",
+            lambda p: p.write_all(api={"environment": {"apiVerified": True, "persistenceVerified": True,
+                                                        "reportedIssues": [{"ref": "human/H-1", "result": "fixed", "evidence": "e"}]}}),
+            "only the screen lens answers for reported issues", browser=True)
+    refused("a report marked present with no blocking issue of that lens behind it",
+            lambda p: p.write_all(api={"environment": {"apiVerified": True, "persistenceVerified": True,
+                                                        "reportedIssues": [{"ref": "human/H-1", "result": "present", "evidence": "e", "issueId": "B-api-9"}]}}),
+            "must be the id of a blocking issue")
+    refused("a reported-issue answer with no evidence",
+            lambda p: p.write_all(api={"environment": {"apiVerified": True, "persistenceVerified": True,
+                                                        "reportedIssues": [{"ref": "human/H-1", "result": "fixed", "evidence": " "}]}}),
+            "evidence")
     refused("a lens file from an earlier round", lambda p: p.write_all(code={"round": 1}), "stale or misdirected")
     refused("a lens file that graded a different commit", lambda p: p.write_all(tests={"commit": "0" * 40}), "stale or misdirected")
     refused("a lens file for the wrong sprint", lambda p: p.write_all(api={"sprint": 4, "criteria": [criterion("AC-1", "pass")]}),

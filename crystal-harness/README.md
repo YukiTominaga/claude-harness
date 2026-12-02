@@ -28,6 +28,7 @@ Modeled on Anthropic's
 | **Findings that vanish** | A round's verdict is overwritten by the next one, and a non-blocking issue nobody picked up is never mentioned again. After the run, nobody can say what was found or what became of it. | The issue log keeps every issue with the sprint or final assessment that raised it, and a line for every round. A script — not anyone's memory — says which issues are **open**, which a later round re-checked and found **resolved**, and which were simply not reported again. The next sprint's contract is handed every unresolved one and has to say whether it takes it or leaves it. |
 | **A fix that was a guess** | A blocking issue comes back after it was "fixed", and the next attempt is a smaller version of the last. | Optionally, a returning issue is **diagnosed** before anyone touches the code again: evidence, three competing hypotheses argued apart, a refutation of each, then the experiments that decide. |
 | **A spec frozen at the start** | A requirement you think of mid-run or after it, or a gap in the spec an agent runs into while building or grading, has nowhere to go: a contract cannot change once it is accepted, sprints are cut only from the spec, and the final assessment grades only the spec. | A **backlog**. You add an item at any time; an agent leaves a proposal and carries on with its contract, and the proposal goes nowhere until you approve it. The planner writes approved items into `spec.md` at a sprint boundary, a script refuses to count one the spec does not name, and from there sprints build them and the product is assessed again — after a run is done, too. |
+| **A defect only its user sees** | You use the product and something the spec promises does not work. No evaluator caught it, and there is nowhere to say so: the backlog would rewrite a spec that is already right. Or you say it in passing, and it is "fixed" on the generator's word. | `/crystal-harness:issue` records the **report** in your words. It rides along with the next build, and that round's verdict has to answer for it — fixed, still present (a blocking issue, and the round fails) or returned to you — or a script rejects the verdict. Only an evaluator's observation resolves a report, and after a run is done a report reopens the assessment that passed. |
 
 ## Install
 
@@ -57,8 +58,8 @@ Restart Claude Code. Or, for a throwaway trial without installing:
 claude --plugin-dir /absolute/path/to/claude-harness/crystal-harness
 ```
 
-Verify — the inventory should show 4 agents, 1 MCP server, 3 hooks, and 13 skills (the
-eight commands are counted as skills alongside the five reference skills), plus the
+Verify — the inventory should show 4 agents, 1 MCP server, 3 hooks, and 14 skills (the
+nine commands are counted as skills alongside the five reference skills), plus the
 `evaluate` and `diagnose` workflows:
 
 ```bash
@@ -120,6 +121,13 @@ issue log, apart from the first's `final/…`. And `/crystal-harness:plan` no lo
 re-plans a run that has started building: it stops and points at
 `/crystal-harness:backlog`. See "[The backlog](#the-backlog)".
 
+**0.21.0 added `/crystal-harness:issue`, and nothing in an existing run needs
+migrating.** `.harness/reported-issues.jsonl` is created the first time you report
+a defect. One thing reads differently after the update: `/crystal-harness:build`
+on a run that is `done` no longer looks at the backlog alone. If you have reported
+a defect since, it reopens the assessment that passed — one fix and one re-check,
+no new sprint. See "[Issues you report](#issues-you-report)".
+
 ## Quickstart
 
 ```
@@ -135,16 +143,20 @@ the final assessment — and only stops when it needs a decision from you.
 At any point:
 
 ```
-/crystal-harness:status                # where is the run, what has it cost, what became of each issue, the backlog
+/crystal-harness:status                # where is the run, what has it cost, what became of each issue, what you reported, the backlog
 /crystal-harness:qa [n|final]          # grade the current tree, standalone
 /crystal-harness:resume                # after a crash, /clear, or a new session
 /crystal-harness:rules                 # turn defects that came back into approved project rules
 /crystal-harness:backlog [text]        # add something the spec does not cover, or decide on what agents proposed
+/crystal-harness:issue [text]          # report something that is broken, or see what became of your reports
 ```
 
 `/crystal-harness:backlog` is how anything gets into the spec after planning,
 including after the run is done: the next `/crystal-harness:build` then builds it
-and assesses the product again.
+and assesses the product again. `/crystal-harness:issue` is for the opposite case,
+the product not doing what the spec already says: the spec stays as it is, the
+next build is handed the report, and the verdict after it has to say whether it
+is fixed.
 
 > Plugin commands are namespaced: the real invocation is
 > `/crystal-harness:init`, not `/init`.
@@ -163,6 +175,7 @@ agent's conversation.
 ├── issues.jsonl         # every issue every validated verdict raised, and every round
 ├── rules.json           # project rules the human approved
 ├── backlog.jsonl        # what the product should also do, found after the spec was written
+├── reported-issues.jsonl # defects you reported, and what each verdict said became of them
 ├── handoff.md           # rolling context-reset handoff artifact
 ├── journal.md           # append-only human-readable log
 ├── artifacts/           # Playwright scratch output, browser mode only (gitignored)
@@ -170,6 +183,7 @@ agent's conversation.
 ├── sprints/01/
 │   ├── backlog-items.json # approved backlog items the planner writes into spec.md before this sprint
 │   ├── known-issues.json # earlier issues nobody has shown fixed, handed to this sprint's contract
+│   ├── reported-issues.json # your open reports, handed to this sprint's build and its evaluator
 │   ├── contract.md      # generator proposes, evaluator accepts
 │   ├── build-notes.md   # generator's notes: complete / partial / not attempted + self-check
 │   ├── codex-review.md  # independent review of the diff (when codex is installed)
@@ -187,6 +201,7 @@ agent's conversation.
     ├── build-notes.md
     ├── codex-review.md
     ├── test-changes.json
+    ├── reported-issues.json
     ├── proposals/
     ├── lenses/
     └── screenshots/
@@ -302,6 +317,11 @@ things it blocks silently destroys the design:
   evaluator. An agent that can write the backlog can approve its own proposal;
   one that can edit the list handed to the planner can put an item into the spec
   nobody approved; one that can write another's proposals file speaks in its name.
+- **Either of them** writing `reported-issues.jsonl` or a round's
+  `reported-issues.json` — both read the list a round was handed, and neither
+  writes it. A generator that can write the log can mark its own fix as verified;
+  an agent that can edit the handed list can drop the report it would rather not
+  answer for.
 - `harness-investigator` writing anywhere but a round's `diagnosis/` directory —
   it diagnoses, and a diagnosis made on a tree it altered is of a different tree.
 - Anyone but the generator writing its notes — `build-notes.md`, or the legacy
@@ -463,6 +483,9 @@ Per sprint:
 4. **Implement.** A fresh generator builds, commits at every checkpoint, runs the
    project's own build/typecheck/tests, fixes its own failures, and writes
    `build-notes.md` stating what is complete, what is partial, and what it did not attempt.
+   Defects you reported that are still open are handed to it beside the contract,
+   as work the sprint has to do, and the sprint's evaluator has to answer for
+   each. See "Issues you report".
 5. **Independent review.** If the `codex` plugin is available, the sprint's diff is
    reviewed by a non-Claude model and the result is written to `codex-review.md`,
    before the evaluator exists. Absent or unauthenticated codex → one line and the
@@ -485,13 +508,17 @@ Per sprint:
    degraded twice.
 10. **Final assessment.** When the feature ordering is exhausted and the backlog
     has nothing approved to add to it, a fresh evaluator grades the whole product
-    against `spec.md` with `SPEC-n` criteria it derives itself. Fail → a build round
+    against `spec.md` with `SPEC-n` criteria it derives itself. Every final round
+    is handed your open reports as well. Fail → a build round
     against the blocking issues, then re-assess, for at most `maxFinalQaRounds`
     rounds (default 5) before the run stops and asks you. Pass → the backlog is
     checked first: if items were approved meanwhile, the spec grows, the run goes
     back to step 1 for new sprints, and the product is then assessed again — a new
     assessment, with its own round count. **The run is not done until an
-    assessment passes with nothing approved left to build.**
+    assessment passes with nothing approved left to build.** A run that is `done`
+    and has an open report from you does not go back to sprints: the next
+    `/crystal-harness:build` reopens the assessment that passed, for one fix and
+    one re-check.
 
 ### The rubric
 
@@ -516,7 +543,8 @@ threshold that does apply.
 A criterion that was not exercised is `not_verified`, never `pass`, and
 `not_verified` never counts toward a pass. Every blocking issue carries reproduction
 steps, observed, expected, a screenshot, **and a cause** located in the code after the
-failure was observed — never before.
+failure was observed — never before. A defect you reported that the evaluator finds
+still present is a blocking issue, filed to the same standard.
 
 Calibration examples — three or more per dimension, twenty in total, including a
 polished artifact that scores low, a plain one that scores high, a build whose tests
@@ -777,11 +805,99 @@ again: it writes the item into the spec, runs new sprints, and assesses the whol
 product again — a new assessment, whose evaluator derives its criteria from the
 spec as it now stands and is not given the earlier verdict. `maxFinalQaRounds`
 counts the rounds of that assessment only, and its issues are a scope of their
-own in the issue log (`final-2/B-1`). With nothing approved, the same command
-says the run is finished and does not re-run an assessment that already passed.
+own in the issue log (`final-2/B-1`). With nothing approved — and no defect you
+reported still open, see "Issues you report" — the same command says the run is
+finished and does not re-run an assessment that already passed.
 `/crystal-harness:plan` is no longer the way back in: it refuses to re-plan a run
 that has started building, because that would send the run back to sprint 1 over
 a product that is partly built.
+
+### Issues you report
+
+Evaluators find defects, and so does a person using the product — and that person
+had no way to say so. The issue log holds what verdicts raised, and the backlog is
+the wrong door: it is for what the spec does not say, and an item there changes
+the spec. A defect goes the other way. The spec already says what should happen
+and the product falls short of it, so `spec.md` stays as it is, nothing is planned
+or contracted, and it is the product that has to change.
+`.harness/reported-issues.jsonl`, kept by `scripts/reported_issues.py`, holds what
+you report — a file of its own, append-only, because it is written from outside
+the loop while a build may be running.
+
+`/crystal-harness:issue <what is wrong>` records a report as `human/H-n`, at any
+time. The text is kept as you wrote it: not tidied, and with no steps or cause
+added — a report that says less than an evaluator's would is still your report.
+The command checks one thing at the entrance. If the spec plainly says the product
+should behave the way the report complains about, it quotes the sentence and asks
+which you want: record it as a defect anyway, or add it with
+`/crystal-harness:backlog`. It judges nothing else and does not try to reproduce
+anything; that is the evaluator's work.
+
+**A report rides along with the next build.** Before a sprint's first build and at
+the start of every final round, `reported_issues.py hand` writes the open reports
+to the round's `reported-issues.json`. The generator is told to fix them —
+reproducing each first, since a report may come with no steps and no cause — and
+the round's evaluator has to answer for every one in the verdict
+(`environment.reportedIssues`), with what it did and saw:
+
+| Result | Meaning | What it does to the report |
+| --- | --- | --- |
+| `fixed` | The evaluator exercised the behaviour and it is right. | `resolved` |
+| `present` | It is still wrong. It is filed as one of the round's blocking issues, and the round fails. | stays `open`; the revision works it like any other blocking issue |
+| `returned` | Not something a generator can fix: the behaviour is what the spec says, the evaluator cannot tell what the report describes, or it cannot be exercised in this verification mode. | `returned` to you with the reason, and not handed over again |
+
+`validate_verdict.py --reported` rejects a verdict that leaves a handed report
+out, and a pass while one is `present`. Nothing is carried from an earlier round:
+a report is exercised again in every round that has it. In parallel evaluation the
+lens that owns the criteria answers. In a team build the builders are not given
+the list, because no split plan says whose a report is; once the team has stood
+down, one generator works the reported issues before the round is evaluated.
+The guard keeps both agents out of the log and out of the list a round
+was handed.
+
+**Only an evaluator's observation resolves a report** — not the generator's notes,
+and not a command: there is none that marks a report fixed, on purpose.
+`reported_issues.py list` says where each one stands. `/crystal-harness:issue`
+with no argument and `/crystal-harness:status` print it, and a run prints its
+first line when it ends:
+
+```
+4 reported issue(s): 1 open, 1 returned to you, 1 resolved, 1 withdrawn
+```
+
+As with issues and the backlog, nothing stores a status. It is derived from the
+log, and the last verdict to check a report wins:
+
+- **`open`** — nobody has shown it fixed. It is handed to the next build.
+- **`returned`** — an evaluator sent it back to you, with its reason, and it is
+  not handed over again. If the behaviour is what the spec says, ask for the
+  change through the backlog. If the evaluator could not tell what was wrong,
+  report it again with what you did and what you saw. If it could not be exercised
+  in that verification mode, set `browserVerification: true` and report it again.
+  Reporting it again makes a new report, which is handed over; the returned one
+  stays as the record of what the evaluator said, and can be withdrawn.
+- **`resolved`** — an evaluator exercised the behaviour and found it right. If a
+  later round of the same sprint, which still has it on its list, finds it
+  present again, it is open again; and the same defect reported once more after
+  it was resolved is a new report, because it came back.
+- **`withdrawn`** — you took it back. `/crystal-harness:issue` with no argument
+  lists your reports and records a withdrawal, on your word only and with your
+  reason if you give one. It is final, and a resolved report cannot be withdrawn.
+
+Two things about when a report is picked up:
+
+- **A report made mid-sprint waits for the next hand-over.** The sprint under way
+  keeps the list it was given for every one of its rounds, as it keeps its
+  contract. A report made during a final assessment goes to the next final round.
+- **After a run is `done`, a report reopens the assessment that passed** — no
+  sprint and no contract. The spec has not changed, so there is nothing to plan
+  and nothing to assess afresh: the next `/crystal-harness:build` has one
+  generator work the reported issues only, and one final round re-checks the
+  product against the verdict that passed, in the same assessment and with the
+  same `SPEC-n` ids. If the re-check fails, the usual fix and re-assess rounds
+  follow, and `maxFinalQaRounds` counts the rounds since the assessment began or
+  last passed. If approved backlog items are waiting too, the run goes back to
+  sprints as it would anyway, and the report is handed to the first of them.
 
 ### Diagnosing a recurring issue
 
@@ -891,6 +1007,10 @@ they share its ports and its datastore, and an empty-state check that fails beca
 another lens just created a record is a false failure. So this mode buys focus and
 a second look more than wall-clock time, and it costs more agents per round.
 
+Whichever lens owns the criteria — `screen` with the browser on, otherwise `api` —
+also answers for the defects you reported; a second lens answering leaves the
+round with no verdict.
+
 No model merges the results. Each lens writes its own verdict file under the
 round's `lenses/` directory, and `scripts/merge_verdicts.py` produces the round's
 `verdict.json` and `qa.md` by rules that can only be stricter than the parts:
@@ -955,8 +1075,9 @@ It reads `state.json` → `handoff.md` → `config.json` → `spec.md` → the c
 artifacts, in that order, and refuses to continue on any inconsistency: missing
 handoff, handoff phase disagreeing with state, a `lastGoodCommit` that is not an
 ancestor of `HEAD`, or `phase: "blocked"`. It prints a reconstruction summary —
-including whether a final assessment has passed, and whether anything in the
-backlog is waiting for your approval — and waits for you to choose.
+including whether a final assessment has passed, whether anything in the
+backlog is waiting for your approval, and whether a defect you reported was
+returned to you — and waits for you to choose.
 
 `journal.md` is deliberately *not* used to reconstruct state. It is a human log and
 contains superseded decisions.
@@ -1009,7 +1130,8 @@ the planner would have.
 criteria the generator never helped write. Its cost is one evaluator pass per run
 when the first round passes; each round that fails adds a fix and a re-assessment,
 up to `maxFinalQaRounds`. A run whose spec grew from the backlog pays for it again
-after its new sprints.
+after its new sprints. A defect reported after the run is done does not: it costs
+a fix and a re-check round of the assessment that already passed.
 
 **A caveat on all of this: n = 1.** One spec, one run, one model. Re-run this kind of
 comparison — not just re-read this section — before trusting a default this plugin
@@ -1075,7 +1197,7 @@ memory, a grader that is not the author — should not.
 crystal-harness/
 ├── .claude-plugin/plugin.json
 ├── agents/{harness-planner, harness-generator, harness-evaluator, harness-investigator}.md
-├── commands/{init,plan,build,qa,resume,status,rules,backlog}.md
+├── commands/{init,plan,build,qa,resume,status,rules,backlog,issue}.md
 ├── skills/
 │   ├── harness-protocol/SKILL.md        # .harness/ contract, both JSON Schemas, handoff template, ledger
 │   ├── evaluation-lenses/SKILL.md       # the four lenses, the lens verdict file, reproducing an issue
@@ -1098,6 +1220,7 @@ crystal-harness/
 │   ├── returned_files.py                # a file an agent handed back: SubagentStop capture, place, notes-path
 │   ├── rules.py                         # issue log, what became of each issue, the known issues a sprint is handed, rule candidates, approved rules, which rules a diff triggers
 │   ├── backlog.py                       # what the spec does not say yet: items the human added, proposals agents left, the human's decisions, what the planner is handed, the check that spec.md names each item
+│   ├── reported_issues.py               # defects the human reported: the report in their words, the open ones a round is handed, what each verdict found, withdrawals, where every report stands
 │   ├── validate_verdict.py              # verdict.json schema + what a pass may mean per mode
 │   ├── validate_contract.py             # contract.md criterion cap, scope size, id integrity, every known issue taken or left
 │   ├── codex_review.py                  # find the codex plugin, review the diff, write codex-review.md
@@ -1111,6 +1234,7 @@ crystal-harness/
 │   ├── test_team_build.py
 │   ├── test_rules.py
 │   ├── test_backlog.py
+│   ├── test_reported_issues.py
 │   ├── test_returned_files.py
 │   └── test_subagent_filenames.py
 ├── .mcp.json                            # Playwright MCP
@@ -1134,20 +1258,21 @@ python3 crystal-harness/scripts/test_merge_verdicts.py
 python3 crystal-harness/scripts/test_team_build.py
 python3 crystal-harness/scripts/test_rules.py
 python3 crystal-harness/scripts/test_backlog.py
+python3 crystal-harness/scripts/test_reported_issues.py
 python3 crystal-harness/scripts/test_returned_files.py
 python3 crystal-harness/scripts/test_subagent_filenames.py
 ```
 
 No framework and no dependencies.
 
-**160 cases over the ownership guard**: the plugin-namespaced `agent_type` Claude
+**169 cases over the ownership guard**: the plugin-namespaced `agent_type` Claude
 Code actually sends, both denial policies, the `codex-review.md`
-and `test-changes.json` rows that deny both agents, the lens files, the cost ledger, a builder teammate held to its own paths and kept off tree-wide git commands, an investigator held to its findings, the project rules, the backlog log and the list handed to the planner that neither agent may write, a proposals file each agent may write only under its own name, the generator's notes under both `build-notes.md` and the legacy `report.md`, a builder's report under `reports/builder-<name>.md` only, the captures no agent may write, both escape routes (`..` traversal and a symlink
+and `test-changes.json` rows that deny both agents, the lens files, the cost ledger, a builder teammate held to its own paths and kept off tree-wide git commands, an investigator held to its findings, the project rules, the backlog log and the list handed to the planner that neither agent may write, the log of defects the human reported and the list of them handed to a round, which neither may write either, a proposals file each agent may write only under its own name, the generator's notes under both `build-notes.md` and the legacy `report.md`, a builder's report under `reports/builder-<name>.md` only, the captures no agent may write, both escape routes (`..` traversal and a symlink
 planted inside `.harness/`), case-folding, the Bash path, every legitimate write,
 and both fail-closed paths.
 
-**61 cases over the verdict validator**: the schema, the rule that a weakened test
-suite voids every carried pass, the rule that every triggered project rule is accounted for, and every rule about what a
+**81 cases over the verdict validator**: the schema, the rule that a weakened test
+suite voids every carried pass, the rule that every triggered project rule is accounted for, the rule that every defect the human reported is answered for — once, with evidence, a report still present pointing at a blocking issue in the same verdict and never sitting under a pass — and every rule about what a
 `pass` may mean in each verification mode — the three dimensions headless must
 leave `null`, the conditions a headless pass has to buy that waiver with, the
 thresholds themselves, and the fact that a degraded round never passes.
@@ -1171,9 +1296,10 @@ file, a removed case, a skip, an `.only`, an `xfail`, a re-pointed or removed te
 command, a test renamed out of the test tree) and each legitimate change that must
 not raise the alarm.
 
-**47 cases over the verdict merge**: the lower of two scores standing, every issue
+**52 cases over the verdict merge**: the lower of two scores standing, every issue
 kept, one failing lens failing the round, a reproduction result annotating but
-never removing an issue — and twenty-odd ways of refusing to merge at all, from a
+never removing an issue, the answers for reported issues taken from the lens that
+owns the criteria and from no other — and twenty-odd ways of refusing to merge at all, from a
 missing lens to one that graded a different commit.
 
 **60 cases over the team build**: every way two builders' paths can overlap, the
@@ -1222,6 +1348,20 @@ over approved items only — never an undecided proposal — `specified` refusin
 item `spec.md` does not name (`BL-20` in the spec is not `BL-2`), a decision not
 undoing an item already in the spec, and a damaged log line being skipped.
 
+**43 cases over the reported issues**: a report recorded as it was written —
+quotes, backticks and `$(…)` included — and stamped with what the run was doing
+at the time, the same report reworded only in case or spacing adding nothing, an
+empty or over-long one being refused, `hand` writing every open report — and no
+file, removing a stale one, when nothing is open — with what the last evaluator
+saw of one that is still there, `record` taking each result from the verdict with
+its evidence, its round and the issue it was filed as, the same verdict recorded
+twice adding nothing, only what is still open being handed again — not what was
+fixed, and not what went back to the human — the last result winning, so a report
+found present after it was fixed is open again, a result for a report that does
+not exist recording nothing at all, a resolved report that cannot be withdrawn, a
+withdrawal staying final whatever a later verdict says, a resolved or withdrawn
+defect reported again being a new report, and a damaged log line being skipped.
+
 **51 cases over the cost ledger**: usage summed across every request rather than
 the last, a final response that reaches the transcript after the hook has started
 still being counted, a streamed response counted once, a re-stopped agent's snapshot
@@ -1229,13 +1369,14 @@ superseding rather than adding, the hook exiting 0 on every malformed input whil
 recording an unreadable transcript as `null` rather than zero, and entries from a
 pre-0.10.0 `state.json` kept out of token totals.
 
-These twelve are tested and the prompts are not, because these twelve fail
+These thirteen are tested and the prompts are not, because these thirteen fail
 *silently* — the last one is the exception that checks the prompts, for the one
 property of a prompt that fails the same way. If an agent is told to write a file
 Claude Code refuses it, the refusal arrives mid-run and the loop halts. If `place`
 turns lenient, one agent's words land in another's file. If the rule matcher stops triggering a rule, the evaluator is never
 asked the question the rule exists to ask. If the backlog records an item as in the spec that `spec.md` does not name, something
-the human approved is never handed over again and never built. If the split-plan validator starts accepting overlapping paths, the
+the human approved is never handed over again and never built. If the reported-issue log calls a report resolved that no evaluator found fixed, or stops handing over one that is still open, a defect
+the human reported is dropped and the run still ends `done`. If the split-plan validator starts accepting overlapping paths, the
 build still completes — with one builder's work replaced by another's. If the test-change report stops noticing a deleted test, the suite
 goes back to vouching for itself. If the merge turns lenient, a round that
 measured less than it claims reads as a pass. If the ledger stops recording, or double-counts, the table still

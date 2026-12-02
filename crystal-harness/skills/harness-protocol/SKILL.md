@@ -25,6 +25,7 @@ A fresh agent reading complete files does not.
 ├── issues.jsonl         # every issue every validated verdict raised, and every round, appended by a script
 ├── rules.json           # project rules the human approved, from defects that came back
 ├── backlog.jsonl        # what the product should also do, found after the spec was written
+├── reported-issues.jsonl # defects the human reported, and what each verdict said became of them
 ├── handoff.md           # rolling context-reset handoff artifact
 ├── journal.md           # append-only log of decisions and events
 ├── artifacts/           # Playwright MCP scratch output, browser mode only (gitignored)
@@ -33,6 +34,7 @@ A fresh agent reading complete files does not.
 │   └── 01/
 │       ├── backlog-items.json # approved backlog items the planner writes into spec.md before this sprint
 │       ├── known-issues.json # earlier issues nobody has shown fixed, handed to this sprint's contract
+│       ├── reported-issues.json # the human's open reports, handed to this sprint's build and its evaluator
 │       ├── contract.md      # generator proposes, evaluator accepts
 │       ├── build-notes.md   # generator's notes: what is complete / partial + self-check
 │       ├── split.json       # team build only: the split plan the generator proposed
@@ -55,6 +57,7 @@ A fresh agent reading complete files does not.
         ├── build-notes.md   # generator's notes for this round's fixes
         ├── codex-review.md
         ├── test-changes.json
+        ├── reported-issues.json
         ├── proposals/
         ├── lenses/
         └── screenshots/
@@ -101,6 +104,8 @@ assessment asks whether the product `spec.md` described actually exists.
 | `spec.md` | planner — at planning, and again when it writes approved backlog items in | generator, evaluator |
 | `backlog.jsonl` | `scripts/backlog.py` (`add` and `decide` run by `/crystal-harness:backlog` on the human's word; `collect` and `specified` run by the orchestrating command) | `/crystal-harness:backlog`, `/crystal-harness:status` (via `backlog.py list`) |
 | `sprints/NN/backlog-items.json` | the orchestrating command (via `scripts/backlog.py pending`) | planner (read-only), `backlog.py specified` |
+| `reported-issues.jsonl` | `scripts/reported_issues.py` (`add` and `withdraw` run by `/crystal-harness:issue` on the human's word; `record` run by the orchestrating command) | `/crystal-harness:issue`, `/crystal-harness:status` (via `reported_issues.py list`) |
+| `*/reported-issues.json` (in a round directory) | the orchestrating command (via `scripts/reported_issues.py hand`) | generator and evaluator (both read-only), `validate_verdict.py` |
 | `*/proposals/generator.json` | generator, and nobody else | `backlog.py collect` |
 | `*/proposals/evaluator.json`, `*/proposals/evaluator-<lens>.json` | **evaluator only** — a lens writes the file named for it | `backlog.py collect` |
 | `sprints/NN/contract.md` | generator (proposal), evaluator (review block) | both |
@@ -146,8 +151,8 @@ the guard takes it to mean: only a `harness-generator` listed in the active plan
 may be named `builder-<name>`, and a `harness-evaluator` may not be named at all.
 
 `codex-review.md`, `test-changes.json`, `rules-to-check.json`,
-`known-issues.json` and `backlog-items.json` are blocked for **both** of them, and
-so is `backlog.jsonl`. Under `proposals/` each may write its own file and not the
+`known-issues.json`, `backlog-items.json` and `reported-issues.json` are blocked
+for **both** of them, and so are `backlog.jsonl` and `reported-issues.jsonl`. Under `proposals/` each may write its own file and not the
 other's. The first two are
 evidence about the generator's diff, commissioned before the evaluator exists. A
 generator that can write one manufactures its own second opinion, or its own report
@@ -222,7 +227,7 @@ JSON Schema (draft 2020-12):
           "verificationMode": { "enum": ["browser", "headless", "degraded", null], "description": "copied from that round's environment.verificationMode. Without it a score trend silently mixes modes, and the two-consecutive-degraded stopping rule has nothing to read." },
           "scores": { "type": ["object", "null"], "description": "the six dimension scores from that round's verdict.json" },
           "blockingCount": { "type": ["integer", "null"], "minimum": 0 },
-          "assessment": { "type": "integer", "minimum": 1, "description": "finalRounds only: which final assessment the round belongs to. 1 for the rounds that follow the first sprint loop, one more each time the run returns from a sprint loop that built backlog items. Absent means 1. maxFinalQaRounds counts the rounds of one assessment." },
+          "assessment": { "type": "integer", "minimum": 1, "description": "finalRounds only: which final assessment the round belongs to. 1 for the rounds that follow the first sprint loop, one more each time the run returns from a sprint loop that built backlog items. Absent means 1. A round that reopens a passed assessment for a defect the human reported keeps that assessment's number. maxFinalQaRounds counts the rounds of one assessment since it began or last passed." },
           "commit": { "type": ["string", "null"] }
         }
       }
@@ -395,6 +400,43 @@ requirement that lived only in a contract would never be assessed.
 
 The sprint under way is never changed: a contract cannot move once it is accepted.
 An item approved mid-sprint waits for the next boundary.
+
+## `reported-issues.jsonl` — defects the human found
+
+Evaluators are not the only ones who find defects. A person using the product
+reports one with `/crystal-harness:issue <what is wrong>`, and
+`.harness/reported-issues.jsonl`, kept by `scripts/reported_issues.py`, holds it
+in their words as `human/H-n`. It is a separate file from `issues.jsonl`, and
+append-only, because it is written from outside the loop while a build may be
+running.
+
+A report is not a backlog item. The backlog is for what the spec does not say; a
+defect is the product falling short of what it does say. So `spec.md` does not
+change, and nothing is planned or contracted. **The report rides along with the
+next build**: `reported_issues.py hand` writes the open reports to
+`<round dir>/reported-issues.json` before a sprint's first build and at the start
+of every final round, the generator is told to fix them, and the evaluator of that
+round must answer for each in `environment.reportedIssues`:
+
+| Result | Meaning | What it does to the report |
+| --- | --- | --- |
+| `fixed` | The evaluator exercised the behaviour and it is right. | `resolved` |
+| `present` | It is still wrong. It is one of the round's blocking issues, and the round fails. | stays `open`, handed over again |
+| `returned` | Not a defect a generator can fix: the behaviour is what the spec says, the report cannot be told apart from correct behaviour, or it cannot be exercised in this verification mode. | `returned` to the human, not handed over again |
+
+`validate_verdict.py --reported` rejects a verdict that leaves a handed report
+out, and a pass while one is `present`. `reported_issues.py record` appends the
+results; `reported_issues.py list` derives each report's status — `open`,
+`returned`, `resolved`, or `withdrawn` (the human took it back). A returned report
+is not handed over again; the human reporting it again makes a new one, which is. **A report is
+resolved by an evaluator's observation, never by the generator's claim, and there
+is no command that marks one fixed.**
+
+After a run is `done`, a report reopens the assessment that passed rather than
+starting a sprint: one generator fixes the reported issues, and one final round
+re-checks the product against the verdict that passed. A report made in the
+middle of a sprint waits for the next hand-over; the sprint under way keeps the
+list it was given.
 
 ## `handoff.md` — the load-bearing artifact
 

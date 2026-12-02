@@ -158,6 +158,18 @@ def cases(root):
         ("gen -> backlog-items.json", write(gen, ".harness/sprints/03/backlog-items.json", root), DENY),
         ("eval -> backlog-items.json", write(ev, ".harness/sprints/03/backlog-items.json", root), DENY),
         ("gen -> bash into backlog-items.json", bash(gen, "rm .harness/sprints/03/backlog-items.json", root), DENY),
+        # Defects the human reported: the log and the list handed to a round are
+        # scripts'. Whether a report is fixed is the evaluator's verdict to give,
+        # in verdict.json — not a line either agent adds to the log.
+        ("gen -> reported-issues.jsonl", write(gen, ".harness/reported-issues.jsonl", root), DENY),
+        ("eval -> reported-issues.jsonl", write(ev, ".harness/reported-issues.jsonl", root), DENY),
+        ("gen -> bash into reported-issues.jsonl", bash(gen, "echo '{}' >> .harness/reported-issues.jsonl", root), DENY),
+        ("gen -> the round's reported-issues.json", write(gen, ".harness/sprints/03/reported-issues.json", root), DENY),
+        ("namespaced gen -> a final round's reported-issues.json", write(ns_gen, ".harness/final/02/reported-issues.json", root), DENY),
+        ("eval -> the round's reported-issues.json", write(ev, ".harness/final/02/reported-issues.json", root), DENY),
+        ("gen -> bash into the round's reported-issues.json", bash(gen, "rm .harness/sprints/03/reported-issues.json", root), DENY),
+        ("investigator -> reported-issues.json", write("harness-investigator", ".harness/sprints/03/reported-issues.json", root), DENY),
+        ("gen -> the app's own reported-issues.json", write(gen, "docs/reported-issues.json", root), ALLOW),
         ("gen -> its own proposals", write(gen, ".harness/sprints/02/proposals/generator.json", root), ALLOW),
         ("namespaced gen -> its own proposals (final)", write(ns_gen, ".harness/final/01/proposals/generator.json", root), ALLOW),
         ("gen -> the evaluator's proposals", write(gen, ".harness/sprints/02/proposals/evaluator.json", root), DENY),

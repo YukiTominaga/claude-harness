@@ -201,6 +201,35 @@ def cases():
             "browser", nonBlockingIssues=[dict(issue("N-1"), preExisting="yes")],
         ), INVALID, "preExisting"),
         ("environment.rulesChecked must be strings", mutate("headless", **{"environment.rulesChecked": [1]}), INVALID, "rulesChecked"),
+        # What the human reported: the shape is checked whether or not a hand-over is given.
+        ("reported issues: fixed and returned", mutate("headless", **{"environment.reportedIssues": [
+            {"ref": "human/H-1", "result": "fixed", "evidence": "DELETE then GET: gone"},
+            {"ref": "human/H-2", "result": "returned", "evidence": "spec.md says oldest first"},
+        ]}), OK, None),
+        ("reported issues: present, filed as a blocking issue", mutate(
+            "headless", overall="fail", blockingIssues=[issue("B-2")], criteria=[criterion("AC-1", "fail")],
+            **{"environment.reportedIssues": [{"ref": "human/H-1", "result": "present", "evidence": "still there", "issueId": "B-2"}]},
+        ), OK, None),
+        ("reported issues must be an array", mutate("headless", **{"environment.reportedIssues": "none"}), INVALID, "reportedIssues"),
+        ("a reported-issue entry must be an object", mutate("headless", **{"environment.reportedIssues": ["human/H-1"]}), INVALID, "must be an object"),
+        ("a reported-issue result outside the three", mutate("headless", **{"environment.reportedIssues": [
+            {"ref": "human/H-1", "result": "probably", "evidence": "e"}]}), INVALID, "result"),
+        ("a reported-issue answer needs evidence", mutate("headless", **{"environment.reportedIssues": [
+            {"ref": "human/H-1", "result": "fixed", "evidence": "  "}]}), INVALID, "evidence"),
+        ("a reported-issue answer with an unknown key", mutate("headless", **{"environment.reportedIssues": [
+            {"ref": "human/H-1", "result": "fixed", "evidence": "e", "status": "resolved"}]}), INVALID, "unexpected key"),
+        ("one reported issue answered twice", mutate("headless", **{"environment.reportedIssues": [
+            {"ref": "human/H-1", "result": "fixed", "evidence": "e"}, {"ref": "human/H-1", "result": "returned", "evidence": "e"}]}), INVALID, "listed twice"),
+        ("present with no issue behind it", mutate(
+            "headless", overall="fail", blockingIssues=[issue("B-2")], criteria=[criterion("AC-1", "fail")],
+            **{"environment.reportedIssues": [{"ref": "human/H-1", "result": "present", "evidence": "e"}]},
+        ), INVALID, "issueId"),
+        ("present pointing at an issue that is not in the verdict", mutate(
+            "headless", overall="fail", blockingIssues=[issue("B-2")], criteria=[criterion("AC-1", "fail")],
+            **{"environment.reportedIssues": [{"ref": "human/H-1", "result": "present", "evidence": "e", "issueId": "B-7"}]},
+        ), INVALID, "issueId"),
+        ("fixed carrying an issue id", mutate("headless", **{"environment.reportedIssues": [
+            {"ref": "human/H-1", "result": "fixed", "evidence": "e", "issueId": "B-2"}]}), INVALID, "only for a result of"),
     ]
 
 
@@ -223,6 +252,32 @@ def rule_cases():
 
 
 CARRIED = "carried from round 1: diff does not touch notes; test suite passed"
+
+
+def reported_cases():
+    """(name, verdict, hand-over, expected, needle) — validated with --reported."""
+    two = {"issues": [{"ref": "human/H-1", "text": "x"}, {"ref": "human/H-3", "text": "y"}]}
+    fixed = {"ref": "human/H-1", "result": "fixed", "evidence": "exercised: right now"}
+    returned = {"ref": "human/H-3", "result": "returned", "evidence": "as specified in spec.md 'Edge cases'"}
+    present = {"ref": "human/H-3", "result": "present", "evidence": "still wrong", "issueId": "B-1"}
+    failing = dict(overall="fail", blockingIssues=[issue()], criteria=[criterion("AC-1", "fail")])
+    return [
+        ("every handed report is answered for", mutate("headless", **{"environment.reportedIssues": [returned, fixed]}), two, OK, None),
+        ("a report returned to the human does not stop a pass", mutate("headless", **{"environment.reportedIssues": [fixed, returned]}), two, OK, None),
+        ("one handed report is not answered for", mutate("headless", **{"environment.reportedIssues": [fixed]}), two, INVALID, "missing human/H-3"),
+        ("no answers at all", base("headless"), two, INVALID, "missing human/H-1, human/H-3"),
+        ("an answer for a report that was not handed", mutate(
+            "headless", **{"environment.reportedIssues": [fixed, returned, {"ref": "human/H-9", "result": "fixed", "evidence": "e"}]},
+        ), two, INVALID, "was not handed"),
+        ("a failing verdict with a report still present", mutate(
+            "headless", **failing, **{"environment.reportedIssues": [fixed, present]},
+        ), two, OK, None),
+        ("a failing verdict still has to answer for every report", mutate("headless", **failing), two, INVALID, "missing human/H-1, human/H-3"),
+        ("a pass while a report is still present", mutate(
+            "headless", blockingIssues=[issue()], **{"environment.reportedIssues": [fixed, present]},
+        ), two, INVALID, "still present"),
+        ("unreadable hand-over", base("headless"), "{ nope", INVALID, "--reported"),
+    ]
 
 
 def test_change_cases():
@@ -317,11 +372,29 @@ def main():
                     print(f"      {proc.stdout.strip().splitlines()[0]}")
             print(f"{'PASS' if ok else 'FAIL'}  {name:<44} want={expected:<8} got={got}")
 
+        reported_path = os.path.join(root, "reported-issues.json")
+        for name, verdict, report, expected, needle in reported_cases():
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(verdict, f)
+            with open(reported_path, "w", encoding="utf-8") as f:
+                f.write(report if isinstance(report, str) else json.dumps(report))
+            proc = subprocess.run(["python3", VALIDATOR, path, "--reported", reported_path], capture_output=True, text=True)
+            got = OK if proc.returncode == 0 else INVALID
+            ok = got == expected
+            if ok and needle and needle not in proc.stdout:
+                ok = False
+                got = f"invalid, but not about {needle!r}"
+            if not ok:
+                failures.append(name)
+                if proc.stdout.strip():
+                    print(f"      {proc.stdout.strip().splitlines()[0]}")
+            print(f"{'PASS' if ok else 'FAIL'}  {name:<44} want={expected:<8} got={got}")
+
         print()
         if failures:
             print(f"{len(failures)} failing case(s): {', '.join(failures)}")
             return 1
-        print(f"all {len(cases()) + len(test_change_cases()) + len(rule_cases())} verdict cases pass")
+        print(f"all {len(cases()) + len(test_change_cases()) + len(rule_cases()) + len(reported_cases())} verdict cases pass")
         return 0
     finally:
         shutil.rmtree(root, ignore_errors=True)
