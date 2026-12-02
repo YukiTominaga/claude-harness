@@ -101,8 +101,8 @@ COMMISSIONED_LEAVES = (
     REPORTED_ISSUES_LEAF,
 )
 # Why the generator may not write a commissioned file, as the refusal tells it.
-# Most of them are evidence about its diff; known-issues.json is not — it is the
-# list its contract is checked against — so it gets its own sentence.
+# Some are evidence about its diff. The others are lists something is held to —
+# the contract, the spec amendment, the verdict — and each gets its own sentence.
 COMMISSIONED_DEFAULT_REASON = (
     "The orchestrating command commissions it as independent evidence about your "
     "diff; writing it yourself would make that evidence your own."
@@ -113,6 +113,16 @@ COMMISSIONED_REASONS = {
         "unresolved issues your contract's `## Known issues` section is checked "
         "against, so editing it would let a contract drop an issue instead of "
         "answering for it."
+    ),
+    BACKLOG_ITEMS_LEAF: (
+        "The orchestrating command writes it with backlog.py pending: it is the list "
+        "of backlog items a human approved, handed to the planner to amend the spec, "
+        "so editing it would put an item into the spec nobody approved."
+    ),
+    REPORTED_ISSUES_LEAF: (
+        "The orchestrating command writes it with reported_issues.py hand: it is the "
+        "list of defects the human reported that this round's verdict is checked "
+        "against, so editing it would let a report go unanswered."
     ),
 }
 
