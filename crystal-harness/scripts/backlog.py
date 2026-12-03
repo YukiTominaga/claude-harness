@@ -10,7 +10,7 @@ log, and until now neither had anywhere to go: a contract cannot change once it
 is accepted, a sprint is cut from `spec.md` and nothing else, and the final
 assessment grades `spec.md` and nothing else.
 
-This script keeps those items as data, in `.harness/backlog.jsonl`, and moves
+This script keeps those items as data, in the plan's `backlog.jsonl`, and moves
 them toward the one place that makes them real — `spec.md`:
 
 - `add` records an item the human asked for. It is approved by being asked for.
@@ -42,11 +42,11 @@ The file is JSON Lines and append-only.
 Usage:
     backlog.py add --text-file .harness/artifacts/backlog-item.txt
     backlog.py add --text "Export a session history as CSV"
-    backlog.py collect .harness/sprints/03
+    backlog.py collect <plan>/sprints/03
     backlog.py list [--status proposed] [--json]
     backlog.py decide --approve BL-2 --record BL-5 --hold BL-6 --reject BL-3 [--note "…"]
-    backlog.py pending --sprint 4 --out .harness/sprints/04/backlog-items.json
-    backlog.py specified --file .harness/sprints/04/backlog-items.json
+    backlog.py pending --sprint 4 --out <plan>/sprints/04/backlog-items.json
+    backlog.py specified --file <plan>/sprints/04/backlog-items.json
 """
 
 import argparse
@@ -62,8 +62,15 @@ try:
 except ImportError:  # Windows: appends are still single write() calls
     fcntl = None
 
-BACKLOG = os.path.join(".harness", "backlog.jsonl")
-SPEC = os.path.join(".harness", "spec.md")
+import plan_paths as pp
+
+# Both live in the plan directory (scripts/plan_paths.py): every plan has its
+# own spec and its own backlog.
+BACKLOG = "backlog.jsonl"
+SPEC = "spec.md"
+# Set by `list --plan <id>` to read a finished plan's backlog. Everything that
+# writes works on the current plan and leaves this None.
+PLAN = None
 ITEM_ID = re.compile(r"^BL-[0-9]+$")
 STATUS_ORDER = ("proposed", "held", "approved", "specified", "rejected")
 DECISIONS = ("approved", "held", "rejected")
@@ -89,30 +96,12 @@ def read_json(path):
         return json.load(f)
 
 
-def harness_dir(project_dir):
-    return os.path.join(project_dir, ".harness")
-
-
 def require_run(project_dir):
-    if not os.path.isfile(os.path.join(harness_dir(project_dir), "state.json")):
-        return f"{harness_dir(project_dir)}/state.json does not exist — this is not a harness run"
-    return None
+    return pp.require_run(project_dir, PLAN)
 
 
 def run_position(project_dir):
-    """(phase, sprint, round) from state.json, each None when unavailable."""
-    try:
-        state = read_json(os.path.join(harness_dir(project_dir), "state.json"))
-    except Exception:  # noqa: BLE001
-        return None, None, None
-    if not isinstance(state, dict):
-        return None, None, None
-
-    def int_or_none(value):
-        return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-    phase = state.get("phase") if isinstance(state.get("phase"), str) else None
-    return phase, int_or_none(state.get("currentSprint")), int_or_none(state.get("currentRound"))
+    return pp.run_position(project_dir, PLAN)
 
 
 def fingerprint(text):
@@ -126,8 +115,11 @@ def fingerprint(text):
 
 def load_log(project_dir):
     """(items, decisions, specified lines), in the order they were written."""
-    path = os.path.join(project_dir, BACKLOG)
     items, decisions, specified = [], [], []
+    try:
+        path = pp.plan_path(project_dir, BACKLOG, plan=PLAN)
+    except pp.NoPlan:  # no plan yet: nothing has been recorded
+        return items, decisions, specified
     if os.path.isfile(path):
         with open(path, "r", encoding="utf-8") as f:
             for line in f:
@@ -151,7 +143,7 @@ def append_lines(project_dir, entries):
     """Append JSON lines in one write, under a lock where available."""
     if not entries:
         return
-    path = os.path.join(project_dir, BACKLOG)
+    path = pp.plan_path(project_dir, BACKLOG, plan=PLAN)
     data = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries).encode("utf-8")
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
     try:
@@ -309,15 +301,6 @@ def cmd_add(args):
 # ---------------------------------------------------------------- collect
 
 
-def round_dir_parts(project_dir, round_dir):
-    """('sprints'|'final', 'NN') if `round_dir` is a round directory of this project, else None."""
-    rel = os.path.relpath(os.path.abspath(os.path.join(project_dir, round_dir)), project_dir)
-    parts = rel.replace(os.sep, "/").split("/")
-    if len(parts) == 3 and parts[0] == ".harness" and parts[1] in ("sprints", "final") and parts[2].isdigit():
-        return parts[1], parts[2]
-    return None
-
-
 def read_proposals(path):
     """(entries, problems) for one proposals file. A file with any problem yields no entries."""
     try:
@@ -371,11 +354,11 @@ def cmd_collect(args):
     problem = require_run(project_dir)
     if problem:
         return fail(problem)
-    located = round_dir_parts(project_dir, args.round_dir)
+    located = pp.round_dir_parts(project_dir, args.round_dir)
     if located is None:
-        return fail(f"{args.round_dir} is not a round directory (.harness/sprints/NN or .harness/final/NN) of this project")
+        return fail(f"{args.round_dir} is not a round directory ({pp.round_dir_help(project_dir)}) of the current plan")
     kind, number = located
-    directory = os.path.join(project_dir, ".harness", kind, number, "proposals")
+    directory = pp.plan_path(project_dir, kind, number, "proposals")
     names = sorted(os.listdir(directory)) if os.path.isdir(directory) else []
 
     records = backlog_state(project_dir)
@@ -388,7 +371,7 @@ def cmd_collect(args):
     added, known, rejected = [], 0, []
     for name in names:
         match = PROPOSAL_FILE.match(name)
-        rel = f".harness/{kind}/{number}/proposals/{name}"
+        rel = f"{pp.plan_rel(project_dir)}/{kind}/{number}/proposals/{name}"
         if not match:
             rejected.append(f"{rel}: not a name anybody writes — expected generator.json, evaluator.json "
                             "or evaluator-<lens>.json. Ignored.")
@@ -425,6 +408,10 @@ def cmd_collect(args):
 
 def cmd_list(args):
     project_dir = os.path.abspath(args.project_dir)
+    if PLAN is not None:
+        problem = require_run(project_dir)
+        if problem:
+            return fail(problem)
     records = backlog_state(project_dir)
     counts = count_state(records)
     shown = [r for r in records if args.status is None or r["status"] == args.status]
@@ -593,7 +580,7 @@ def cmd_specified(args):
     if not ids or not all(isinstance(i, str) and ITEM_ID.match(i) for i in ids):
         return fail(f"{args.file} lists no backlog items")
     try:
-        with open(os.path.join(project_dir, SPEC), "r", encoding="utf-8") as f:
+        with open(pp.plan_path(project_dir, SPEC), "r", encoding="utf-8") as f:
             spec = f.read()
     except OSError as exc:
         return fail(f"could not read {SPEC}: {exc}")
@@ -638,11 +625,12 @@ def main():
     p.add_argument("--title", default=None)
     p.add_argument("--project-dir", default=os.getcwd())
     p = sub.add_parser("collect", help="record the proposals agents left in a round directory")
-    p.add_argument("round_dir", help=".harness/sprints/NN or .harness/final/NN")
+    p.add_argument("round_dir", help="a round directory of the current plan: <plan>/sprints/NN or <plan>/final/NN")
     p.add_argument("--project-dir", default=os.getcwd())
     p = sub.add_parser("list", help="where every item stands")
     p.add_argument("--status", choices=STATUS_ORDER, default=None)
     p.add_argument("--json", action="store_true")
+    p.add_argument("--plan", default=None, help="a finished plan's id, to read its backlog instead of the current plan's")
     p.add_argument("--project-dir", default=os.getcwd())
     p = sub.add_parser("decide", help="record the human's decision on items")
     p.add_argument("--approve", nargs="*", default=[], help="approve to be built: a sprint builds it")
@@ -661,6 +649,8 @@ def main():
     p.add_argument("--file", required=True, help="the file `pending` wrote")
     p.add_argument("--project-dir", default=os.getcwd())
     args = parser.parse_args()
+    global PLAN
+    PLAN = getattr(args, "plan", None)
     commands = {"add": cmd_add, "collect": cmd_collect, "list": cmd_list, "decide": cmd_decide,
                 "pending": cmd_pending, "specified": cmd_specified}
     return commands[args.command](args)

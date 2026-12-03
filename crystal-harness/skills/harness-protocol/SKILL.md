@@ -1,6 +1,6 @@
 ---
 name: harness-protocol
-description: The file-based contract every harness agent reads and writes — .harness/ layout, state.json and verdict.json schemas, the handoff.md template, the cost ledger, and the journal. Use whenever reading or writing anything under .harness/, at any phase boundary, and before any context reset or resume.
+description: The file-based contract every harness agent reads and writes — .harness/ layout, plans and the plan directory, state.json and verdict.json schemas, the handoff.md template, the cost ledger, and the journal. Use whenever reading or writing anything under .harness/, at any phase boundary, and before any context reset or resume.
 ---
 
 # Harness protocol
@@ -13,55 +13,139 @@ This exists because the harness resets context instead of compacting it. A compa
 conversation silently loses detail and the agent that inherits it cuts scope to fit.
 A fresh agent reading complete files does not.
 
+## Plans — the unit everything else belongs to
+
+A project is built in **plans**, one after another. A plan is one idea taken from a
+spec to a passing final assessment: its own `spec.md`, its own sprints numbered from
+01, its own final assessment, its own backlog, issue logs, cost ledger, handoff and
+journal. When a plan is done, the next feature is a new plan rather than more of the
+old one, so what was asked for, built and found in one unit of work can be read
+apart from the others.
+
+`.harness/plans.json` names the plans and which one is current:
+
+```json
+{
+  "schemaVersion": 1,
+  "current": "02-csv-export",
+  "plans": [
+    { "id": "01-kanban-board", "number": 1, "title": "A kanban board for small teams",
+      "idea": "<the idea, verbatim>", "createdAt": "2026-11-02T09:00:00Z", "baseCommit": "3f2a…" },
+    { "id": "02-csv-export", "number": 2, "title": "Export a board to CSV",
+      "idea": "<the idea, verbatim>", "createdAt": "2026-12-03T10:12:00Z", "baseCommit": "9c1e…" }
+  ]
+}
+```
+
+Only `scripts/plans.py` writes it and only that script creates a plan directory.
+A plan has no stored status: where it stands is its own `state.json`'s `phase`.
+
+**`<plan>` in every command, agent and skill of this plugin means the current
+plan's directory**, `.harness/plans/<current>` — for the example above,
+`.harness/plans/02-csv-export`. Get it with
+
+```
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plans.py" current
+```
+
+or, for an agent without a shell, by reading `current` from `.harness/plans.json`.
+An orchestrating command resolves it once, first, and gives every agent it spawns
+the resolved path; `<plan>` is never written to a file or passed to a script as
+that literal text.
+
+"The run", wherever this plugin says it, is the current plan's: its sprint loop and
+its final assessment. A project with three plans has had three runs.
+
+Rules that hold across plans:
+
+- **One plan is current, and it is the only one anything writes to.**
+  `/crystal-harness:build`, `:backlog`, `:issue` and `:qa` act on it; every script
+  resolves it the same way. A finished plan is a record: the guard denies every
+  harness agent a write anywhere under another plan's directory.
+- **A new plan starts only when the current one is `done`** (or when none exists).
+  `/crystal-harness:plan <idea>` starts it. A plan whose sprints have begun is
+  never re-planned; what it lacks goes through its backlog.
+- **A later plan's `spec.md` says only what that plan adds or changes.** The
+  earlier plans' specs stay the statement of what already exists; the planner
+  reads them and does not restate them.
+- **A later plan's final assessment grades that plan's spec.** What earlier plans
+  built is held by the project's own test suite, which every round runs: a test
+  that passed at the plan's `baseCommit` and fails now is a blocking issue,
+  whichever plan the code under it came from.
+- **`rules.json` is the project's**, not a plan's: a rule learned in one plan is
+  checked in every later one. `config.json` likewise.
+- **Reading a finished plan**: `backlog.py list`, `reported_issues.py list`,
+  `rules.py issues`, `rules.py candidates` and `ledger.py report` take
+  `--plan <id>`. `plans.py list` shows every plan and where it stands.
+
+Before the first plan — between `/crystal-harness:init` and
+`/crystal-harness:plan` — `current` is `null`, there is no `<plan>`, and
+`plans.py current` exits 3.
+
+**A run started before 0.23.0 has no `plans.json`: its one plan lives directly in
+`.harness/`**, so `<plan>` is `.harness` itself (`plans.py current` prints exactly
+that) and everything below reads the same. It keeps working where it is. Once it is
+`done`, `/crystal-harness:plan` moves it into `.harness/plans/01-<slug>/` with
+`plans.py migrate` before starting the next plan; it is never moved mid-run,
+because a handoff and a contract would be left naming paths that are gone.
+
 ## Layout
 
 ```
 .harness/
-├── config.json          # harness configuration, written by /crystal-harness:init
-├── spec.md              # planner output: the product specification
-├── state.json           # machine-readable run state
-├── ledger.jsonl         # cost ledger, appended by a hook — never by an agent
+├── config.json          # harness configuration, written by /crystal-harness:init — the project's
+├── plans.json           # which plans exist and which is current, written by scripts/plans.py
+├── rules.json           # project rules the human approved, from defects that came back — the project's
 ├── split.json           # the ACTIVE split plan, only while a team build is running
-├── issues.jsonl         # every issue every validated verdict raised, and every round, appended by a script
-├── rules.json           # project rules the human approved, from defects that came back
-├── backlog.jsonl        # what the product should also do, found after the spec was written
-├── reported-issues.jsonl # defects the human reported, and what each verdict said became of them
-├── handoff.md           # rolling context-reset handoff artifact
-├── journal.md           # append-only log of decisions and events
 ├── artifacts/           # Playwright MCP scratch output, browser mode only (gitignored)
 ├── captures/            # final responses that handed back a file the agent could not write
-├── sprints/
-│   └── 01/
-│       ├── backlog-items.json # approved backlog items the planner writes into spec.md before this sprint
-│       ├── known-issues.json # earlier issues nobody has shown fixed, handed to this sprint's contract
-│       ├── reported-issues.json # the human's open reports, handed to this sprint's build and its evaluator
-│       ├── contract.md      # generator proposes, evaluator accepts
-│       ├── build-notes.md   # generator's notes: what is complete / partial + self-check
-│       ├── split.json       # team build only: the split plan the generator proposed
-│       ├── reports/         # team build only: builder-<name>.md, one per builder
-│       ├── codex-review.md  # independent review of the diff, orchestrator-owned
-│       ├── test-changes.json # what the round did to the tests, orchestrator-owned
-│       ├── rules-to-check.json # the project rules this round's diff triggers
-│       ├── proposals/       # gaps in the spec an agent ran into: generator.json, evaluator.json, evaluator-<lens>.json
-│       ├── diagnosis/       # diagnose workflow only: one directory per recurring issue
-│       ├── lenses/          # parallel evaluation only: one verdict per lens
-│       │   ├── api.json, api.md, tests.json, …
-│       │   └── verify/      # one reproduction result per blocking issue
-│       ├── qa.md            # the round's verdict, human-readable
-│       ├── verdict.json     # the round's verdict, machine-readable
-│       └── screenshots/
-└── final/
-    └── 01/                  # one directory per end-of-run QA round
-        ├── qa.md
-        ├── verdict.json
-        ├── build-notes.md   # generator's notes for this round's fixes
-        ├── codex-review.md
-        ├── test-changes.json
-        ├── reported-issues.json
-        ├── proposals/
-        ├── lenses/
-        └── screenshots/
+└── plans/
+    ├── 01-kanban-board/     # a finished plan — read-only
+    └── 02-csv-export/       # the current plan: <plan>
+        ├── spec.md              # planner output: what THIS plan adds to the product
+        ├── state.json           # machine-readable state of this plan
+        ├── ledger.jsonl         # cost ledger, appended by a hook — never by an agent
+        ├── issues.jsonl         # every issue every validated verdict raised, and every round, appended by a script
+        ├── backlog.jsonl        # what this plan should also do, found after its spec was written
+        ├── reported-issues.jsonl # defects the human reported, and what each verdict said became of them
+        ├── handoff.md           # rolling context-reset handoff artifact
+        ├── journal.md           # append-only log of decisions and events
+        ├── sprints/
+        │   └── 01/
+        │       ├── backlog-items.json # approved backlog items the planner writes into spec.md before this sprint
+        │       ├── known-issues.json # earlier issues nobody has shown fixed, handed to this sprint's contract
+        │       ├── reported-issues.json # the human's open reports, handed to this sprint's build and its evaluator
+        │       ├── contract.md      # generator proposes, evaluator accepts
+        │       ├── build-notes.md   # generator's notes: what is complete / partial + self-check
+        │       ├── split.json       # team build only: the split plan the generator proposed
+        │       ├── reports/         # team build only: builder-<name>.md, one per builder
+        │       ├── codex-review.md  # independent review of the diff, orchestrator-owned
+        │       ├── test-changes.json # what the round did to the tests, orchestrator-owned
+        │       ├── rules-to-check.json # the project rules this round's diff triggers
+        │       ├── proposals/       # gaps in the spec an agent ran into: generator.json, evaluator.json, evaluator-<lens>.json
+        │       ├── diagnosis/       # diagnose workflow only: one directory per recurring issue
+        │       ├── lenses/          # parallel evaluation only: one verdict per lens
+        │       │   ├── api.json, api.md, tests.json, …
+        │       │   └── verify/      # one reproduction result per blocking issue
+        │       ├── qa.md            # the round's verdict, human-readable
+        │       ├── verdict.json     # the round's verdict, machine-readable
+        │       └── screenshots/
+        └── final/
+            └── 01/                  # one directory per end-of-plan QA round
+                ├── qa.md
+                ├── verdict.json
+                ├── build-notes.md   # generator's notes for this round's fixes
+                ├── codex-review.md
+                ├── test-changes.json
+                ├── reported-issues.json
+                ├── proposals/
+                ├── lenses/
+                └── screenshots/
 ```
+
+"Split plan" is a different thing from a plan: it is how one round of a team build
+is divided among builders (the `team-build` skill). `.harness/split.json` and
+`<round dir>/split.json` keep that name.
 
 `lenses/` exists only when `harness.parallelEvaluation` is `true`. In that mode each
 lens evaluator writes its own pair of files there and
@@ -82,7 +166,8 @@ when `build-notes.md` is absent; when both exist, the legacy file is ignored.
 `scripts/returned_files.py notes-path <round dir>` applies that rule. The guard
 protects both names alike.
 
-Sprint and final-round directories are zero-padded two-digit. `final/` holds one
+Sprint and final-round directories are zero-padded two-digit, and both start again
+at `01` in every plan. `final/` holds one
 directory per round of a final assessment: `final/01`, `final/02`, … A run whose
 spec grew from the backlog is assessed again after its new sprints; the directories
 keep counting across assessments.
@@ -92,15 +177,17 @@ A run started before 0.19.0 with `harness.useSprints: false` has an empty
 notes. That mode no longer exists; `/crystal-harness:build` says how such a run
 is continued.
 
-**Every run ends with a passing `final/NN`, or it is not finished.** Sprint verdicts
+**Every plan ends with a passing `final/NN`, or it is not finished.** Sprint verdicts
 grade increments against contracts the generator helped write. Only the final
-assessment asks whether the product `spec.md` described actually exists.
+assessment asks whether what the plan's `spec.md` described actually exists.
 
 ## Ownership
 
 | Path | Written by | Read by |
 | --- | --- | --- |
 | `config.json` | `/crystal-harness:init`, the human | everyone |
+| `plans.json`, and the existence of a `plans/<id>/` directory | `scripts/plans.py` (`new` and `migrate`, run by `/crystal-harness:plan`) | everyone; every script and the guard, to resolve the current plan |
+| anything under a plan that is not current | nobody — a finished plan is a record | everyone |
 | `spec.md` | planner — at planning, and again when it writes approved backlog items in | generator, evaluator |
 | `backlog.jsonl` | `scripts/backlog.py` (`add` and `decide` run by `/crystal-harness:backlog` on the human's word; `collect` and `specified` run by the orchestrating command) | `/crystal-harness:backlog`, `/crystal-harness:status` (via `backlog.py list`) |
 | `sprints/NN/backlog-items.json` | the orchestrating command (via `scripts/backlog.py pending`) | planner (read-only), `backlog.py specified` |
@@ -129,9 +216,12 @@ The generator writing its own verdict is the single failure that destroys the wh
 design, so this table is enforced by a `PreToolUse` hook, not just by instruction:
 the generator is blocked from verdict artifacts in both `sprints/NN/` and
 `final/NN/` and from the orchestrator-owned files (`state.json`, `handoff.md`,
-`journal.md`, `config.json`, `spec.md`) and from `ledger.jsonl`; the evaluator is blocked from everything
+`journal.md`, `config.json`, `plans.json`, `spec.md`) and from `ledger.jsonl`; the evaluator is blocked from everything
 except its round artifacts, the contract review block, and `.harness/artifacts/`.
-No agent may write `captures/`.
+No agent may write `captures/`, and none may write under a plan that is not the
+current one. Paths in the table are relative to `<plan>`, except `config.json`,
+`plans.json`, `rules.json`, `captures/`, `artifacts/` and the active `split.json`,
+which sit directly in `.harness/`.
 
 A file in a round directory can also be put there by the orchestrating command,
 when a rule outside this plugin refused the agent's own `Write`: the agent hands
@@ -172,6 +262,7 @@ JSON Schema (draft 2020-12):
   "additionalProperties": false,
   "properties": {
     "schemaVersion": { "const": 3 },
+    "plan": { "type": "string", "description": "the id of the plan this state belongs to — the name of its directory under .harness/plans/. Set by scripts/plans.py and never changed. Absent in a run started before 0.23.0 that has not been migrated." },
     "phase": {
       "enum": ["init", "planning", "contracting", "building", "qa", "revising", "final-building", "final-qa", "done", "blocked"]
     },
@@ -209,7 +300,7 @@ JSON Schema (draft 2020-12):
       "description": "DEPRECATED, schemaVersion 2 only. A run started before 0.10.0 kept its ledger here. Never append to it and never delete it: scripts/ledger.py report still reads it, as calls and wall time only."
     },
     "lastGoodCommit": { "type": ["string", "null"] },
-    "baseCommit": { "type": ["string", "null"], "description": "the commit the run started from, set once by /crystal-harness:init and never changed. A defect whose cause is unchanged since this commit predates the run. null in a repository that had no commit at init." },
+    "baseCommit": { "type": ["string", "null"], "description": "the commit the plan started from, set once when the plan is created (scripts/plans.py new; /crystal-harness:init in a run started before 0.23.0) and never changed. A defect whose cause is unchanged since this commit predates the plan — in a later plan, that includes everything the earlier plans built. null in a repository that had no commit then." },
     "blockedReason": { "type": ["string", "null"] },
     "updatedAt": { "type": "string", "format": "date-time" }
   },
@@ -235,6 +326,13 @@ JSON Schema (draft 2020-12):
   }
 }
 ```
+
+`plans.py new` writes a plan's first `state.json` — `phase: "planning"`, no sprints,
+`baseCommit` and `lastGoodCommit` at `HEAD`. `init` is the phase of a run started
+before 0.23.0 that was initialized and never planned; nothing writes it now.
+
+`phase: "done"` means the plan's final assessment passed. It is what allows the
+next plan to start.
 
 `phase: "blocked"` means the loop stopped and is waiting for a human. Only a human
 decision moves it — `/crystal-harness:build` asks before clearing it.
@@ -307,7 +405,7 @@ Owned by the evaluator. Schema, thresholds and the six dimensions are defined in
 
 A round's `verdict.json` and `qa.md` are overwritten by the next round of the same
 sprint, so the verdict is not where an issue's history lives. After every validated
-verdict `scripts/rules.py record` appends to `.harness/issues.jsonl`:
+verdict `scripts/rules.py record` appends to `<plan>/issues.jsonl`:
 
 - one line per issue, blocking or not — its id, the phase, sprint, round and commit
   it was raised in, its summary, repro, observed and expected behaviour, and its
@@ -360,7 +458,7 @@ no trace then, and `rules.py issues` says so when it meets one.
 that it does not cover, and neither is a defect: a requirement the human thinks of
 while the run is under way or after it is done, and a gap an agent runs into — the
 spec is silent on something the work had to decide, or contradicts itself.
-`.harness/backlog.jsonl` holds both, kept by `scripts/backlog.py`:
+`<plan>/backlog.jsonl` holds both, kept by `scripts/backlog.py`:
 
 - one line per item (`"kind": "item"`) — its id (`BL-n`), who raised it, its text,
   and for an agent's proposal the evidence (`why`), what the agent did meanwhile
@@ -421,7 +519,7 @@ An item approved mid-sprint waits for the next boundary.
 
 Evaluators are not the only ones who find defects. A person using the product
 reports one with `/crystal-harness:issue <what is wrong>`, and
-`.harness/reported-issues.jsonl`, kept by `scripts/reported_issues.py`, holds it
+`<plan>/reported-issues.jsonl`, kept by `scripts/reported_issues.py`, holds it
 in their words as `human/H-n`. It is a separate file from `issues.jsonl`, and
 append-only, because it is written from outside the loop while a build may be
 running.
@@ -537,11 +635,14 @@ Escalations must be logged with the reason before control returns to the human.
 
 ## Reading order for a fresh agent
 
-1. `.harness/state.json` — where am I.
-2. `.harness/handoff.md` — what do I do next. Cross-check phase/sprint against
+0. `.harness/plans.json` — which plan is current; `<plan>` is its directory.
+1. `<plan>/state.json` — where am I.
+2. `<plan>/handoff.md` — what do I do next. Cross-check phase/sprint against
    `state.json`; mismatch is a hard error.
 3. `.harness/config.json` — how do I run this project.
-4. `.harness/spec.md` — what is being built.
+4. `<plan>/spec.md` — what this plan builds. In a plan after the first, its
+   "Builds on" section names the earlier plans' specs: read them for what already
+   exists, never as work to do.
 5. The current `contract.md`, then `qa.md` / `verdict.json` if revising.
 
 Do not read `journal.md` to reconstruct state. It is for humans; `state.json` and

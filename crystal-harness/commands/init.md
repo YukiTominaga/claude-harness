@@ -1,14 +1,19 @@
 ---
-description: Initialize a harness run in this directory — detect the stack, confirm config, create .harness/, and verify git plus whichever verification tools the config asks for.
+description: Initialize this directory as a harness project — detect the stack, confirm config, create .harness/, and verify git plus whichever verification tools the config asks for. Once per project; each unit of development is then started with /crystal-harness:plan.
 argument-hint: "[target-dir]"
 allowed-tools: Read, Write, Grep, Glob, Bash, Skill, mcp__plugin_crystal-harness_playwright__browser_navigate, mcp__plugin_crystal-harness_playwright__browser_close
 ---
 
-Initialize a crystal-harness run. Target directory: `$1` if given, otherwise the
+Initialize a crystal-harness project. Target directory: `$1` if given, otherwise the
 current working directory.
 
 Read the `crystal-harness:harness-protocol` skill first — it defines every file you
 are about to create.
+
+Init is done once per project. It writes what every plan shares — the config — and
+no plan: `/crystal-harness:plan <idea>` creates each plan's directory, with its
+own spec, state, sprints and logs, the first time and again after each plan is
+done.
 
 ## 1. Detect, do not assume
 
@@ -31,7 +36,10 @@ Inspect the target directory before writing anything:
 - the client of a `curl`-able API: note the base path prefix (`/api`, `/v1`) if the
   backend mounts one, so the evaluator does not have to guess endpoint URLs.
 - Existing `.harness/` — if present, this is a re-init. Show the diff between the
-  existing config and what you detected, and change nothing without approval.
+  existing config and what you detected, and change nothing without approval. A
+  re-init touches `config.json` only: never `plans.json`, and nothing under
+  `plans/`. If the project holds a run started before 0.23.0 (`.harness/state.json`
+  and no `plans.json`), leave its layout alone — it keeps working as it is.
 
 **Never invent a dev command.** If detection is ambiguous — two plausible
 entrypoints, a monorepo with several dev scripts, a `dev` script that does something
@@ -140,25 +148,29 @@ many sprints there are, and the loop stops only on the stopping rules in
 final assessment that does not converge. The ledger still records every agent's
 tokens and wall time, and `/crystal-harness:status` prints them.
 
-## 3. Write the run state
+## 3. Write the project state
 
 After confirmation, create:
 
 - `.harness/config.json` — as confirmed.
-- `.harness/state.json` — `schemaVersion: 3`, `phase: "init"`, `currentSprint: null`,
-  `currentRound: null`, `sprints: []`, `finalRounds: []`, `repeatedIssueFingerprints: {}`,
-  `lastGoodCommit` and `baseCommit` both set to `git rev-parse HEAD` if the repo has a
-  commit, else `null`. `baseCommit` is never changed again: it is how a later
-  evaluator tells a defect this run introduced from one it inherited.
-- `.harness/journal.md` — one entry recording initialization and what was detected.
-- `.harness/handoff.md` — using the template in `harness-protocol`, with
-  "Next action" = run `/crystal-harness:plan <idea>`.
-- `.harness/sprints/`, `.harness/final/`, `.harness/artifacts/` — empty directories
-  with `.gitkeep`.
+- `.harness/plans.json` — with the script, never by hand:
+
+  ```
+  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plans.py" init
+  ```
+
+  It writes an index with no plans and `current: null`.
+- `.harness/artifacts/` — an empty directory.
+
+Nothing else. There is no `state.json`, `handoff.md`, `journal.md`, `sprints/` or
+`final/` until a plan exists: `/crystal-harness:plan` creates them in
+`.harness/plans/NN-<slug>/`, and records the commit that plan starts from as its
+`baseCommit` — which is how a later evaluator tells a defect the plan introduced
+from one it inherited.
 
 Add to `.gitignore` if a git repo exists: `.harness/artifacts/`. Everything else
-under `.harness/` is committed on purpose — it is the run's memory, and losing it
-loses the ability to resume.
+under `.harness/` is committed on purpose — it is the project's memory, and losing
+it loses the ability to resume.
 
 ## 4. Verify the environment
 
@@ -166,7 +178,9 @@ Report each of these as a checked line, and do not paper over a failure:
 
 - **git** — `git rev-parse --is-inside-work-tree`. If not a repo, run `git init` and
   say so. If the repo is on `main`/`master`, create and switch to a work branch
-  (`harness/<slug>`), because the loop commits continuously.
+  (`harness/<slug>`), because the loop commits continuously. Later plans go on
+  committing to whatever branch is checked out when they start; a branch per plan
+  is the human's to make before running `/crystal-harness:plan`.
 - **Playwright MCP** — **only when `browserVerification` is `true`.** Call
   `browser_navigate` against `about:blank`, then `browser_close`. If it fails,
   report the exact error and tell the human the evaluator will run in degraded mode
@@ -187,5 +201,5 @@ Report each of these as a checked line, and do not paper over a failure:
 ## 5. Report
 
 Print: the written config, the git branch, the environment check results, and the
-next command to run. Nothing else happens in this command — no planning, no
+next command to run — `/crystal-harness:plan <idea>`. Nothing else happens in this command — no planning, no
 scaffolding, no code.

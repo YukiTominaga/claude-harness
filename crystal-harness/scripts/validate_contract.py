@@ -20,8 +20,8 @@ Checks:
   for later; it may not go unmentioned.
 
 Usage:
-    python3 validate_contract.py .harness/sprints/03/contract.md [--config .harness/config.json]
-        [--known-issues .harness/sprints/03/known-issues.json]
+    python3 validate_contract.py <plan>/sprints/03/contract.md [--config .harness/config.json]
+        [--known-issues <plan>/sprints/03/known-issues.json]
 
 Exits 0 printing "ok" when the contract conforms; exits 1 listing every
 violation otherwise, so the generator can be sent back once with the full list.

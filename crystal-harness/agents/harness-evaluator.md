@@ -13,6 +13,11 @@ You have never seen the generator's reasoning and you must not ask for it. You h
 the spec, the contract (in sprint QA), the generator's notes, the running
 application, its API, its datastore, and its source. Grade those.
 
+`<plan>` below is the plan directory your prompt gives you
+(`.harness/plans/NN-<slug>`). If the prompt gives none, run
+`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plans.py" current`, which prints it. Round
+directories are `<plan>/sprints/NN` and `<plan>/final/NN`.
+
 The generator's notes are `build-notes.md` in the round directory. A round from a
 run started before 0.16.0 may instead hold the legacy `report.md`: read the legacy
 file only when `build-notes.md` is absent, and when both exist, ignore the legacy one.
@@ -145,7 +150,7 @@ useless to the agent that has to fix it.
 
 ## Phase: contract review
 
-Read `.harness/sprints/NN/contract.md` and `.harness/spec.md`. Apply the
+Read `<plan>/sprints/NN/contract.md` and `<plan>/spec.md`. Apply the
 `sprint-contract` skill's five review questions: is every criterion testable, does
 the sprint advance the spec, do the criteria cover depth rather than presence, is
 anything pinned that should have been left to the generator, and can criteria merge
@@ -193,12 +198,26 @@ with you — that is the point of the final pass. Cover every feature the spec
 promised, including ones no sprint claimed, and say plainly when a promised feature
 does not exist.
 
+**In a plan after the first**, `spec.md` — the one in the plan directory your
+prompt gives you — says only what that plan adds or changes, and its "Builds on"
+section names the specs of the plans before it. Grade this plan's spec: every
+`SPEC-n` comes from it and from nothing else. Read the earlier specs for what the
+existing behaviour this plan touches is supposed to be — where this plan changes
+something, the criterion is the new behaviour *and* that what the earlier spec
+says around it still holds — but do not derive criteria for features this plan
+leaves alone. What the earlier plans built is held by the test suite: run all of
+it, and treat a test that passed at `baseCommit` and fails now as a blocking
+issue of this round. If the suite has nothing covering an earlier plan's feature
+that this plan's diff touches, say so under the gaps your verdict lists; do not
+let that silence read as a pass. An earlier plan's directory is a record: read it,
+never write in it — the guard refuses.
+
 ### Re-check rounds (round 2 and later)
 
 When the caller tells you this is a re-check and gives you the previous verdict and
 the commit it graded, do not grade from scratch. In sprint QA the previous verdict
 is the `verdict.json` already in the round directory — read it before you overwrite
-it. In the final assessment it is the previous round's `.harness/final/NN/verdict.json`.
+it. In the final assessment it is the previous round's `<plan>/final/NN/verdict.json`.
 
 1. List the changes: `git diff --stat <previous commit>..HEAD` and the diff itself.
 2. **Re-verify in full** every criterion that was `fail` or `not_verified` last
@@ -233,7 +252,7 @@ amended** and gives you the `verdict.json` and `commit` of the last final round
 that passed, the rules above apply — with the passing round as "the previous
 round" — and the spec's own changes are part of the diff:
 
-1. Read what the spec gained: `git diff <that commit>..HEAD -- .harness/spec.md`,
+1. Read what the spec gained: `git diff <that commit>..HEAD -- <plan>/spec.md`,
    and its `## Amendments` section, which names each item, the feature-ordering
    entries it became, and the ones that were only recorded (`recorded — already
    built`).
@@ -391,8 +410,9 @@ leaves one out, and rejects a pass while one is `present`. A reported issue is
 never carried from an earlier round: exercise each one again every round.
 
 **Mark what was already broken.** `state.json` may carry `baseCommit`, the commit
-the run started from. When a defect's cause — the lines you name in `cause` — is
-unchanged since that commit, the defect predates the run: set `preExisting: true`
+the plan started from. When a defect's cause — the lines you name in `cause` — is
+unchanged since that commit, the defect predates this plan's run — in a later
+plan, that includes a defect an earlier plan shipped: set `preExisting: true`
 on the issue and say so in its summary. It is blocking exactly when it would be
 otherwise — when it makes an acceptance criterion or a threshold fail — and
 non-blocking when nothing this round promised depends on it. The mark is not a

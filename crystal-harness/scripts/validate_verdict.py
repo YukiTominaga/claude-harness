@@ -29,11 +29,11 @@ requires the verdict to say of every defect the human reported what became of it
 is still present. A report nobody answered for is a report that was dropped.
 
 Usage:
-    python3 validate_verdict.py .harness/sprints/03/verdict.json
-    python3 validate_verdict.py .harness/final/02/verdict.json --rules .harness/final/02/rules-to-check.json
-    python3 validate_verdict.py .harness/sprints/03/verdict.json --reported .harness/sprints/03/reported-issues.json
-    python3 validate_verdict.py .harness/final/02/verdict.json \
-        --test-changes .harness/final/02/test-changes.json
+    python3 validate_verdict.py <plan>/sprints/03/verdict.json
+    python3 validate_verdict.py <plan>/final/02/verdict.json --rules <plan>/final/02/rules-to-check.json
+    python3 validate_verdict.py <plan>/sprints/03/verdict.json --reported <plan>/sprints/03/reported-issues.json
+    python3 validate_verdict.py <plan>/final/02/verdict.json \
+        --test-changes <plan>/final/02/test-changes.json
 
 Exits 0 printing "ok" when the file conforms; exits 1 listing every violation
 otherwise, so the evaluator can be sent back once with the full list.

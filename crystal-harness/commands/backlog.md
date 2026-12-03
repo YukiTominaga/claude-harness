@@ -1,5 +1,5 @@
 ---
-description: Add something the spec does not cover — a requirement you thought of after planning — or decide on the gaps agents proposed — build it, hold it, record what the build already does, or reject it. Nothing reaches spec.md without your say.
+description: Add something the current plan's spec does not cover — a requirement you thought of after planning — or decide on the gaps agents proposed — build it, hold it, record what the build already does, or reject it. Nothing reaches spec.md without your say. A separate feature after a plan is done is its own plan, with /crystal-harness:plan.
 argument-hint: "[what the product should also do]"
 allowed-tools: Read, Write, Bash, Glob, Grep
 ---
@@ -7,13 +7,29 @@ allowed-tools: Read, Write, Bash, Glob, Grep
 A spec is written once, before any code exists. This command is how something it
 does not cover gets in afterwards: a requirement the human thinks of while the run
 is under way or after it is done, or a gap an agent ran into while building or
-grading. Both are kept in `.harness/backlog.jsonl` by a script, and both reach the
+grading. Both are kept in `<plan>/backlog.jsonl` by a script, and both reach the
 product the same way — the planner writes them into `spec.md` before the next
 sprint is contracted, and the sprint loop builds them like anything else the spec
 says.
 
-Read the `crystal-harness:harness-protocol` skill. Require `.harness/state.json`;
-without it, say so and point at `/crystal-harness:init`.
+Read the `crystal-harness:harness-protocol` skill. Resolve the current plan first — `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plans.py" current`
+prints its directory, which is `<plan>` below.
+Require `<plan>/state.json`; if `plans.py current` exits 3 there is no plan yet —
+say so and point at `/crystal-harness:plan <idea>` — and if it exits 1, at
+`/crystal-harness:init`.
+
+**The backlog belongs to a plan.** Every item is recorded in the current plan's
+`backlog.jsonl`, written into that plan's `spec.md`, and built by that plan's
+sprints; ids (`BL-n`) start again in each plan. A finished plan's backlog is a
+record — `backlog.py list --plan <id>` prints it — and nothing is added to it.
+
+That makes this command the right tool for something that belongs with the
+current plan's work, and the wrong one for a new piece of work. If the plan is
+`done` and what the human describes is a feature in its own right — its own
+surfaces, more than a sprint of work, something they would want to see specified
+and approve before it is built — say that `/crystal-harness:plan <idea>` starts it
+as its own plan, with a spec they review first, and ask which they want. Record it
+here only if they say so. A small addition to what the plan built stays here.
 
 This is for what the spec does not say. Something that is broken — the product
 not doing what the spec does say — is reported with `/crystal-harness:issue`
@@ -43,9 +59,10 @@ An item the human adds is approved by being asked for. Append one line to
 `journal.md` naming the item id and its text, then tell the human what happens
 next, from `state.json`:
 
-- `phase` is `done` → `/crystal-harness:build` will write it into the spec and
-  build it as a new sprint, then re-check the product against the assessment
-  that passed.
+- `phase` is `done` → `/crystal-harness:build` will write it into this plan's spec
+  and build it as a new sprint of this plan, then re-check the product against the
+  assessment that passed. (If it should have been a plan of its own, withdraw it —
+  `decide --reject` — and run `/crystal-harness:plan <idea>` instead.)
 - a sprint is in progress → it goes into the spec when this sprint ends, and a
   later sprint builds it. The sprint under way is not changed: its contract was
   accepted before this item existed.
@@ -118,4 +135,4 @@ each, as above: an item to build or record is taken up at the next sprint
 boundary of a run that is still in its sprint loop, and otherwise the next time
 `/crystal-harness:build` is run — never by a final assessment that is under way.
 
-Never edit `.harness/backlog.jsonl` by hand.
+Never edit `<plan>/backlog.jsonl` by hand.

@@ -17,6 +17,12 @@ decides whether it passed.
 /crystal-harness:build
 ```
 
+From `/crystal-harness:plan` to the end of `/crystal-harness:build` is one **plan**,
+the unit of development. After a plan is done, the next feature is started by
+running `/crystal-harness:plan <idea>` again in the same repository. Each plan has
+its own `.harness/plans/NN-<slug>/`, which holds that plan's spec, sprints, final
+assessment, backlog, issue logs and cost.
+
 Full documentation — install options, configuration, the rubric, verification
 modes, resuming, and what to strip as models improve — is in
 [`crystal-harness/README.md`](crystal-harness/README.md). This page is the map.

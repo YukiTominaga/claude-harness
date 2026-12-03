@@ -157,7 +157,8 @@ the test suite directly" steps, except that you do not run the test suite — th
   `qa-rubric` headless procedure says; mark the ones that genuinely need a rendered
   interface `not_verified` with `browserOnly: true`. In the first round of a
   run's first final assessment you derive the `SPEC-n` criteria yourself from the spec, as the evaluator
-  does.
+  does — in a plan after the first, from that plan's spec alone, as the
+  evaluator's "In a plan after the first" says.
 - **If you do not own the criteria** (the `screen` lens does): you still probe the
   whole API surface and file what you find as issues, with `criterionId: null`.
 

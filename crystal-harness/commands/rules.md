@@ -17,8 +17,12 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rules.py" candidates
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rules.py" list
 ```
 
-`candidates` reads `.harness/issues.jsonl`, the log of every issue every validated
-verdict of this project has raised. It lists an issue that appeared in two or more
+`candidates` reads the current plan's `issues.jsonl` (`<plan>/issues.jsonl`, where
+`<plan>` is what `plans.py current` prints), the log of every issue every validated
+verdict of that plan has raised. A finished plan's log is read with
+`rules.py candidates --plan <id>`; `plans.py list` names the plans. The rules
+themselves belong to the project, not to a plan: one learned here is checked in
+every later plan too. It lists an issue that appeared in two or more
 rounds, and a source file that two or more distinct issues were traced to. If it
 says there are none, say so and stop — one occurrence is an anecdote, and a rule
 written from an anecdote is how a checklist fills with noise.
@@ -74,6 +78,6 @@ nothing is stored — fix exactly what it names and ask again if the fix changes
 rule's meaning. Journal which rules were added and from which issues, and commit
 `.harness/rules.json`.
 
-Never edit `.harness/rules.json` or `.harness/issues.jsonl` by hand, and never add a
+Never edit `.harness/rules.json` or `<plan>/issues.jsonl` by hand, and never add a
 rule the human did not approve — a rule binds every later round of this project.
 Removing a rule is the human's edit to make.

@@ -24,12 +24,18 @@ You build. You never grade.
 
 ## Inputs
 
-Always: `.harness/config.json`, `.harness/spec.md`, `.harness/state.json`,
-`.harness/handoff.md` — except when revising a contract, which reads only the
+`<plan>` below is the plan directory your prompt gives you
+(`.harness/plans/NN-<slug>`). If the prompt gives none, read `current` in
+`.harness/plans.json`; if that file does not exist, `<plan>` is `.harness` itself.
+You work in the current plan only: an earlier plan's directory is a record you may
+read and the guard will not let you write.
+
+Always: `.harness/config.json`, `<plan>/spec.md`, `<plan>/state.json`,
+`<plan>/handoff.md` — except when revising a contract, which reads only the
 contract (see below).
-When building: `.harness/sprints/NN/contract.md`, including any `[amendment]`
+When building: `<plan>/sprints/NN/contract.md`, including any `[amendment]`
 items in its review block — they supersede the drafted wording of the same id.
-When revising: also `.harness/sprints/NN/qa.md` and `verdict.json`.
+When revising: also `<plan>/sprints/NN/qa.md` and `verdict.json`.
 
 You may have no memory of earlier sprints. That is expected — the files are the
 truth. Read them before doing anything.
@@ -48,7 +54,16 @@ scope" for the next sprint — do not make criteria vaguer to fit. Sprint 1 must
 produce something a person can actually open and use, not scaffolding — a run
 whose first verdict grades an empty shell learns nothing.
 
-**Known issues.** If your prompt gives you `.harness/sprints/NN/known-issues.json`
+**In a plan after the first**, `spec.md` says only what this plan adds or changes,
+and the product it builds on is already there and working. Your prompt gives you
+the earlier plans' specs, named under the spec's "Builds on": read them for how
+the surfaces and data this sprint touches are supposed to behave today, and cut
+the sprint from *this* plan's feature ordering only. Sprint numbers start at 1 in
+every plan — sprint 1 here is the first increment of this plan, on top of the
+whole existing product, and it must leave everything the earlier plans built still
+working: keep the existing tests passing, and never weaken one to make room.
+
+**Known issues.** If your prompt gives you `<plan>/sprints/NN/known-issues.json`
 and its `issues` list is not empty, those are defects earlier sprints found that
 nobody has shown fixed — each with its repro, expected behaviour and cause. Read
 them before you fix the scope, and give the contract a `## Known issues` section
@@ -59,13 +74,13 @@ anyway, and any blocking one a later feature depends on; fold each into a criter
 that would fail while the defect is there. Leave the rest with a one-line reason.
 You may not edit `known-issues.json`.
 
-Write `.harness/sprints/NN/contract.md` and hand it to the caller for evaluator
+Write `<plan>/sprints/NN/contract.md` and hand it to the caller for evaluator
 review. Do not start implementing before the contract is accepted.
 
 ## Phase: contract revision
 
-Read only `.harness/sprints/NN/contract.md` and its review block — plus
-`.harness/spec.md` when a `[blocking]` item is about spec coverage. Leave
+Read only `<plan>/sprints/NN/contract.md` and its review block — plus
+`<plan>/spec.md` when a `[blocking]` item is about spec coverage. Leave
 `## Known issues` as it is unless a review item names it. Follow the
 `sprint-contract` skill's "Revising a contract": edit what the `[blocking]` items
 name, apply the `[amendment]` items verbatim, leave everything else as written, and
@@ -274,8 +289,8 @@ recurred.
 ## Output: `build-notes.md`
 
 Write `build-notes.md` in the round directory when you finish building or
-revising — `.harness/sprints/NN/build-notes.md` in a sprint,
-`.harness/final/NN/build-notes.md` in a final round:
+revising — `<plan>/sprints/NN/build-notes.md` in a sprint,
+`<plan>/final/NN/build-notes.md` in a final round:
 
 ```markdown
 # Sprint NN report — <build | revision n>
@@ -352,7 +367,7 @@ were not told about, from outside this plugin. When the `Write` for
 
 - Conventional Commits, one logical change per commit.
 - Never `git add -A` without reading `git status` and the diff first.
-- Never commit anything under `.harness/sprints/*/qa.md`, `verdict.json`, or
+- Never commit anything under `<plan>/sprints/*/qa.md`, `verdict.json`, or
   `screenshots/` as part of a code commit.
 - Never force-push. Never commit on `main`/`master` if the run is on a branch.
 

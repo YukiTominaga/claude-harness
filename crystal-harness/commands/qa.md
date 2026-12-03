@@ -1,5 +1,5 @@
 ---
-description: Run the evaluator standalone against the current state of the app — a sprint's contract, or the whole spec — and write a verdict.
+description: Run the evaluator standalone against the current state of the app — a sprint's contract, or the current plan's whole spec — and write a verdict.
 argument-hint: "[sprint-number | final]"
 allowed-tools: Read, Write, Bash, Glob, Grep, Skill, Agent
 ---
@@ -7,21 +7,28 @@ allowed-tools: Read, Write, Bash, Glob, Grep, Skill, Agent
 Run a standalone evaluation. This does not advance the build loop; it produces a
 verdict for the current state of the working tree.
 
+`<plan>` below is the current plan's directory — what
+`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plans.py" current` prints. Resolve it
+first and give the evaluator the resolved path; if it exits 3 there is no plan to
+evaluate — point at `/crystal-harness:plan <idea>` and stop. In a plan after the
+first, also give the evaluator the earlier plans' `spec.md` paths as read-only
+context, as `/crystal-harness:build` does.
+
 Target, from `$1`:
 
 - a number → sprint QA for that sprint, graded against its `contract.md`
 - `final` → a **final assessment**, graded against `spec.md` as a whole, written to
-  the next round directory under `.harness/final/`
+  the next round directory under `<plan>/final/`
 - omitted → `state.json`'s `currentSprint`, else the highest-numbered directory
-  under `.harness/sprints/`
+  under `<plan>/sprints/`
 
 ## Procedure
 
-1. Read `.harness/config.json`, `.harness/spec.md`, and — for sprint QA — the
+1. Read `.harness/config.json`, `<plan>/spec.md`, and — for sprint QA — the
    sprint's `contract.md`.
    - No contract for that sprint? Say so and grade against the spec instead, deriving
      `SPEC-n` criteria. State clearly that criteria were derived, not agreed.
-2. Write `.harness/handoff.md` before spawning. Even a standalone QA is a phase
+2. Write `<plan>/handoff.md` before spawning. Even a standalone QA is a phase
    boundary; the handoff is what makes an interrupted run resumable. Leave
    `phase` and `currentRound` in `state.json` alone (see below) — the ledger hook
    stamps this evaluator's cost with whatever they hold, which files a standalone

@@ -19,7 +19,7 @@ run. The anchors alone drift; the worked examples are what hold the scale still.
 | Graded against | `contract.md`'s acceptance criteria | `spec.md` as a whole |
 | Scope of "does it work" | this sprint's scope items | every feature the spec promised |
 | Regression duty | earlier sprints must still work | the whole product must hold together |
-| Artifact | `.harness/sprints/NN/` | `.harness/final/NN/` |
+| Artifact | `<plan>/sprints/NN/` | `<plan>/final/NN/` |
 
 **A run is not finished until a final QA passes.** Sprint verdicts grade increments
 against contracts they helped write; only the final pass asks whether the product

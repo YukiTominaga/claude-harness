@@ -1,5 +1,5 @@
 ---
-description: Reconstruct a harness run from .harness/state.json and handoff.md after a crash, /clear, or a new session, and continue.
+description: Reconstruct the current plan's harness run from its state.json and handoff.md after a crash, /clear, or a new session, and continue.
 allowed-tools: Read, Write, Bash, Glob, Grep, Skill, Agent
 ---
 
@@ -10,17 +10,22 @@ Read the `crystal-harness:harness-protocol` skill, then reconstruct in this orde
 
 ## 1. Reconstruct
 
-1. `.harness/state.json` — phase, current sprint, sprint statuses, failure counters,
+0. Which plan: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plans.py" current` prints
+   the current plan's directory — `<plan>` below. Exit 3 means the project has no
+   plan yet: there is nothing to resume; point at `/crystal-harness:plan <idea>`
+   and stop. Only the current plan is ever resumed; a finished one is a record.
+1. `<plan>/state.json` — phase, current sprint, sprint statuses, failure counters,
    `lastGoodCommit`.
-2. `.harness/handoff.md` — the goal, what is done, what was in progress, known
+2. `<plan>/handoff.md` — the goal, what is done, what was in progress, known
    broken, settled decisions, next action.
 3. `.harness/config.json` — how to run the project.
-4. `.harness/spec.md` — what is being built.
+4. `<plan>/spec.md` — what this plan builds; in a plan after the first, the
+   earlier plans' specs under its "Builds on" say what already exists.
 5. The current sprint's `contract.md`, and `qa.md` / `verdict.json` if the phase is
    `revising`. If the phase is `planning` and `sprints` is not empty, the planner
    was writing backlog items into the spec before sprint `currentSprint`: the
    sprint's `backlog-items.json` instead. If the phase is `final-qa` or `final-building`, the current
-   `.harness/final/NN/` round instead — there is no contract for a final assessment.
+   `<plan>/final/NN/` round instead — there is no contract for a final assessment.
 
 Do not read `journal.md` to reconstruct state. It is a human log and it contains
 superseded decisions.
