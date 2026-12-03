@@ -22,8 +22,8 @@ It also folds in the result of independently reproducing each blocking issue
 never removes an issue and never turns a fail into a pass.
 
 Usage:
-    python3 merge_verdicts.py .harness/final/02 --round 2
-    python3 merge_verdicts.py .harness/sprints/03 --round 1
+    python3 merge_verdicts.py <plan>/final/02 --round 2
+    python3 merge_verdicts.py <plan>/sprints/03 --round 1
 
 Exit 0: `<round>/verdict.json` and `<round>/qa.md` written (validate the verdict
 with validate_verdict.py as usual). Exit 2: not merged; every reason is printed.
@@ -40,6 +40,7 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import plan_paths as pp  # noqa: E402
 import validate_verdict as vv  # noqa: E402 - the verdict schema lives there; reuse, do not restate
 
 SCORE_KEYS = vv.SCORE_KEYS
@@ -484,17 +485,19 @@ def render_qa(verdict, lens_data, lenses, previous, reproductions):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("round_dir", help=".harness/sprints/NN or .harness/final/NN")
+    parser.add_argument("round_dir", help="a round directory of the current plan: <plan>/sprints/NN or <plan>/final/NN")
     parser.add_argument("--round", type=int, required=True, help="the round number every lens file must carry")
     parser.add_argument("--project-dir", default=os.getcwd())
     args = parser.parse_args()
 
     round_dir = os.path.abspath(args.round_dir)
     project_dir = os.path.abspath(args.project_dir)
-    parts = os.path.relpath(round_dir, project_dir).split(os.sep)
-    if len(parts) != 3 or parts[0] != ".harness" or parts[1] not in ("sprints", "final") or not parts[2].isdigit():
-        print("merge_verdicts: round_dir must be .harness/sprints/NN or .harness/final/NN", file=sys.stderr)
+    located = pp.round_dir_parts(project_dir, round_dir)
+    if located is None:
+        print(f"merge_verdicts: round_dir must be a round directory of the current plan "
+              f"({pp.round_dir_help(project_dir)})", file=sys.stderr)
         return 1
+    parts = [pp.HARNESS, located[0], located[1]]
     try:
         commit = subprocess.run(
             ["git", "-C", project_dir, "rev-parse", "HEAD"], capture_output=True, text=True, check=True

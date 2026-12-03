@@ -6,7 +6,7 @@ that is the point of a context reset — so a kind of defect it missed once it c
 miss again. This script is the memory that survives the reset, kept as data and
 applied by code:
 
-- `record` appends every issue of a validated verdict to `.harness/issues.jsonl`,
+- `record` appends every issue of a validated verdict to the plan's `issues.jsonl`,
   and one line for the round itself. A verdict file is overwritten by the next
   round; this log is what remains — and a round that raised nothing still has to
   leave a trace, or nobody can tell that it cleared what the round before it found.
@@ -32,13 +32,13 @@ Triggers exist so the checklist does not grow into something nobody reads: a
 round is asked only about the rules its own diff touches.
 
 Usage:
-    rules.py record .harness/final/02/verdict.json
+    rules.py record <plan>/final/02/verdict.json
     rules.py issues [--json]
-    rules.py carry --sprint 3 --out .harness/sprints/03/known-issues.json
+    rules.py carry --sprint 3 --out <plan>/sprints/03/known-issues.json
     rules.py candidates [--json]
     rules.py add --file proposed-rule.json
     rules.py list
-    rules.py match --base <commit> --out .harness/final/02/rules-to-check.json
+    rules.py match --base <commit> --out <plan>/final/02/rules-to-check.json
 """
 
 import argparse
@@ -50,11 +50,17 @@ import re
 import subprocess
 import sys
 
+import plan_paths as pp
 import validate_contract
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-ISSUES = os.path.join(".harness", "issues.jsonl")
+# The issue log belongs to a plan; the rules drawn from it belong to the project
+# and outlive every plan (scripts/plan_paths.py).
+ISSUES = "issues.jsonl"
 RULES = os.path.join(".harness", "rules.json")
+# Set by `issues --plan <id>` and `candidates --plan <id>` to read a finished
+# plan's log; None is the current plan.
+PLAN = None
 RULE_ID = re.compile(r"^R-[0-9]+$")
 
 
@@ -171,7 +177,10 @@ def cmd_record(args):
         commit = None
 
     key = round_key(verdict)
-    path = os.path.join(project_dir, ISSUES)
+    try:
+        path = pp.plan_path(project_dir, ISSUES)
+    except pp.NoPlan as exc:
+        return fail(str(exc))
     kept = []
     if os.path.isfile(path):
         with open(path, "r", encoding="utf-8") as f:
@@ -277,9 +286,14 @@ def closures_for(verdict, verdict_path, earlier, commit):
 
 
 def load_log(project_dir):
-    """The issue lines, the round lines and the closure lines of `.harness/issues.jsonl`."""
-    path = os.path.join(project_dir, ISSUES)
+    """The issue lines, the round lines and the closure lines of the plan's `issues.jsonl`."""
     issues, rounds, closures = [], [], []
+    try:
+        path = pp.plan_path(project_dir, ISSUES, plan=PLAN)
+    except pp.NoPlan:
+        if PLAN is not None:
+            raise
+        return issues, rounds, closures  # no plan yet: nothing has been recorded
     if os.path.isfile(path):
         with open(path, "r", encoding="utf-8") as f:
             for line in f:
@@ -524,7 +538,7 @@ def cmd_candidates(args):
         print(json.dumps(candidates, indent=2, ensure_ascii=False))
         return 0
     if not candidates:
-        print("No candidates: nothing in .harness/issues.jsonl has come back yet.")
+        print("No candidates: nothing in this plan's issues.jsonl has come back yet.")
         return 0
     for i, c in enumerate(candidates, 1):
         print(f"{i}. [{c['kind']}] {c['reason']}")
@@ -700,6 +714,7 @@ def main():
     p.add_argument("--project-dir", default=os.getcwd())
     p = sub.add_parser("issues")
     p.add_argument("--json", action="store_true")
+    p.add_argument("--plan", default=None, help="a finished plan's id, to read its issue log instead of the current plan's")
     p.add_argument("--project-dir", default=os.getcwd())
     p = sub.add_parser("carry")
     p.add_argument("--sprint", type=int, required=True, help="the sprint about to be contracted")
@@ -707,6 +722,7 @@ def main():
     p.add_argument("--project-dir", default=os.getcwd())
     p = sub.add_parser("candidates")
     p.add_argument("--json", action="store_true")
+    p.add_argument("--plan", default=None, help="a finished plan's id, to read its issue log instead of the current plan's")
     p.add_argument("--project-dir", default=os.getcwd())
     p = sub.add_parser("add")
     p.add_argument("--file", required=True, help="a JSON rule, or an array of rules, approved by the human")
@@ -718,8 +734,13 @@ def main():
     p.add_argument("--out", default=None)
     p.add_argument("--project-dir", default=os.getcwd())
     args = parser.parse_args()
+    global PLAN
+    PLAN = getattr(args, "plan", None)
     commands = {"record": cmd_record, "issues": cmd_issues, "carry": cmd_carry, "candidates": cmd_candidates, "add": cmd_add, "list": cmd_list, "match": cmd_match}
-    return commands[args.command](args)
+    try:
+        return commands[args.command](args)
+    except pp.NoPlan as exc:
+        return fail(str(exc))
 
 
 if __name__ == "__main__":

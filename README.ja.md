@@ -17,6 +17,11 @@ evaluator が動いているアプリを実際に操作して合否を判定し�
 /crystal-harness:build
 ```
 
+`/crystal-harness:plan` から `/crystal-harness:build` までが1つの **plan**(開発の単位)です。plan が
+完了したあとの次の機能は、同じリポジトリでもう一度 `/crystal-harness:plan <アイデア>` を実行して
+始めます。plan ごとに `.harness/plans/NN-<slug>/` があり、その plan の仕様、スプリント、final
+assessment、backlog、issue の記録、コストがそこにまとまります。
+
 インストール方法、設定、採点ルーブリック、検証モード、再開手順、モデルの進化に合わせて
 外していく部品といった詳細は [`crystal-harness/README.ja.md`](crystal-harness/README.ja.md)(英語版は [`README.md`](crystal-harness/README.md))
 にあります。このページは全体の見取り図です。

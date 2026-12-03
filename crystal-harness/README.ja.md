@@ -115,14 +115,14 @@ builder の報告も `reports/<name>.md` から `reports/builder-<name>.md` に�
 「A run started before 0.19.0」を参照してください。
 
 **0.20.0 で backlog を追加しました。既存の run で移行が必要なものはありません。**
-`.harness/backlog.jsonl` は、最初の項目が記録されるときに作られます。アップデート後に見え方が変わる
+plan の `backlog.jsonl` は、最初の項目が記録されるときに作られます。アップデート後に見え方が変わる
 点が2つあります。1つは、backlog によって仕様が増えた run が2回目の final assessment を受けることです。
 その issue は issue の記録の中で、1回目の `final/…` とは別に `final-2/…` と呼ばれます。もう1つは、
 `/crystal-harness:plan` が、ビルドを始めた run を計画し直さなくなったことです。止まって
 `/crystal-harness:backlog` を案内します。詳しくは「[backlog](#backlog)」を参照してください。
 
 **0.21.0 で `/crystal-harness:issue` を追加しました。既存の run で移行が必要なものはありません。**
-`.harness/reported-issues.jsonl` は、あなたが最初に欠陥を報告したときに作られます。アップデート後に
+plan の `reported-issues.jsonl` は、あなたが最初に欠陥を報告したときに作られます。アップデート後に
 見え方が変わる点が1つあります。`done` になった run に対する `/crystal-harness:build` が、backlog だけを
 見るのではなくなったことです。`done` のあとであなたが欠陥を報告していれば、pass した final assessment を
 再開します。修正1回と再チェック1回で、新しいスプリントはありません。詳しくは
@@ -142,6 +142,25 @@ builder の報告も `reports/<name>.md` から `reports/builder-<name>.md` に�
 
 詳しくは「[backlog](#backlog)」を参照してください。
 
+**0.23.0 で、開発の単位を plan に分けました。** plan が `done` になったあと、同じリポジトリで
+`/crystal-harness:plan <アイデア>` をもう一度実行すると、次の機能が新しい plan として始まります。
+plan ごとに `.harness/plans/NN-<slug>/` があり、仕様、スプリント、final assessment、backlog、
+issue の記録、コスト台帳をそれぞれ持ちます。アップデート後に変わる点は次のとおりです。
+
+- **新しく init したプロジェクトでは、`.harness/` 直下に `state.json` や `spec.md` はありません。**
+  init が書くのは `config.json` と空の `plans.json` だけで、plan のディレクトリは
+  `/crystal-harness:plan` が作ります。
+- **0.23.0 より前に始めた run は、そのまま動きます。** その run の唯一の plan は `.harness/` 直下に
+  あるものとして扱われ、途中で移動されることはありません。`done` になったあとで
+  `/crystal-harness:plan` を実行すると、まず `.harness/plans/01-<slug>/` へ中身を変えずに移し
+  (その移動だけを1コミットにします)、続けて plan 02 を始めます。
+- **`/crystal-harness:backlog` と `/crystal-harness:issue` は現在の plan に記録します。** 完了した plan の
+  backlog に項目を足すことはできません。`BL-n` と `H-n` の番号は plan ごとに 1 から始まります。
+- **`/crystal-harness:status` は最初に plan の一覧を出します。** `/crystal-harness:status <plan-id>` で
+  完了した plan を見られます。
+
+詳しくは「[plan: 開発の単位](#plan-開発の単位)」を参照してください。
+
 ## クイックスタート
 
 ```
@@ -150,14 +169,14 @@ builder の報告も `reports/<name>.md` から `reports/builder-<name>.md` に�
 /crystal-harness:build
 ```
 
-`/crystal-harness:init` は検出した config を表示して待ちます。`/crystal-harness:plan` は spec を
+`/crystal-harness:init` はプロジェクトごとに1回だけで、検出した config を表示して待ちます。`/crystal-harness:plan` は spec を
 表示して待ちます。そのあと `/crystal-harness:build` がループ(スプリント、続いて final assessment)
 を回し、あなたの判断が必要になったときだけ止まります。
 
 いつでも使えるコマンド:
 
 ```
-/crystal-harness:status                # run の現在地、ここまでのコスト、各 issue のその後、あなたが報告したもの、backlog
+/crystal-harness:status [plan-id]      # plan の一覧、run の現在地、ここまでのコスト、各 issue のその後、あなたが報告したもの、backlog
 /crystal-harness:qa [n|final]          # 現在の作業ツリーを単独で採点
 /crystal-harness:resume                # クラッシュ、/clear、新しいセッションの後に再開
 /crystal-harness:rules                 # 戻ってきた欠陥を、承認済みのプロジェクトルールにする
@@ -165,7 +184,11 @@ builder の報告も `reports/<name>.md` から `reports/builder-<name>.md` に�
 /crystal-harness:issue [text]          # 壊れているものを報告する、または自分の報告のその後を見る
 ```
 
-計画のあとで仕様に何かを入れる手段は、run が完了したあとも含めて `/crystal-harness:backlog` です。
+plan が `done` になったあとの次の機能は、もう一度 `/crystal-harness:plan <アイデア>` で始めます。
+それは独立した plan になり、専用のディレクトリと、あなたが先に確認する仕様を持ちます
+(「[plan: 開発の単位](#plan-開発の単位)」)。
+
+現在の plan の仕様に、計画のあとで何かを入れる手段は、run が完了したあとも含めて `/crystal-harness:backlog` です。
 追加すると、次の `/crystal-harness:build` がそれを実装し、プロダクトをもう一度評価します。
 `/crystal-harness:issue` はその逆の場合、つまり仕様がすでに述べていることをプロダクトがしていない
 場合に使います。仕様はそのままで、次のビルドに報告が渡され、そのあとの verdict が、直ったかどうかを
@@ -181,44 +204,87 @@ builder の報告も `reports/<name>.md` から `reports/builder-<name>.md` に�
 
 ```
 .harness/
-├── config.json          # ハーネスの設定
-├── spec.md              # planner の出力: プロダクト仕様
-├── state.json           # run の状態
-├── ledger.jsonl         # コスト台帳。hook がエージェントの transcript から追記する
-├── issues.jsonl         # 検証を通ったすべての verdict が挙げた issue と、各ラウンドの記録
-├── rules.json           # 人間が承認したプロジェクトルール
-├── backlog.jsonl        # 仕様を書いたあとで見つかった、プロダクトが追加でやるべきこと
-├── reported-issues.jsonl # あなたが報告した欠陥と、各 verdict がそれをどう判定したか
-├── handoff.md           # コンテキストリセット用の引き継ぎファイル(毎回書き直す)
-├── journal.md           # 追記のみの、人間向けログ
+├── config.json          # ハーネスの設定(プロジェクト共通)
+├── plans.json           # どの plan があり、どれが現在の plan か(scripts/plans.py だけが書く)
+├── rules.json           # 人間が承認したプロジェクトルール(プロジェクト共通)
 ├── artifacts/           # Playwright の作業出力。browser モードのみ(gitignore 対象)
 ├── captures/            # 書けなかったファイルを差し戻したエージェントの最終応答
-├── sprints/01/
-│   ├── backlog-items.json # このスプリントの前に planner が spec.md に書き込む、承認済みの backlog の項目
-│   ├── known-issues.json # 以前に見つかり、解決が確認されていない issue。このスプリントの contract に渡される
-│   ├── reported-issues.json # あなたの open の報告。このスプリントのビルドとその evaluator に渡される
-│   ├── contract.md      # generator が提案し、evaluator が受諾する
-│   ├── build-notes.md   # generator の完了報告(完了 / 部分的 / 未着手) + セルフチェック
-│   ├── codex-review.md  # diff の独立レビュー(codex が入っている場合)
-│   ├── test-changes.json # そのラウンドがテストに何をしたか(スクリプトが出力)
-│   ├── rules-to-check.json # このラウンドの diff が当たったプロジェクトルール
-│   ├── proposals/       # エージェントが突き当たった仕様の抜け: generator.json、evaluator.json、evaluator-<lens>.json
-│   ├── diagnosis/       # 診断 workflow のときだけ: 証拠、仮説、診断
-│   ├── lenses/          # 並列評価のときだけ: 観点ごとの verdict
-│   ├── qa.md            # ラウンドの判定(人間向け)
-│   ├── verdict.json     # ラウンドの判定(機械向け)
-│   └── screenshots/
-└── final/01/            # run の最後の評価。ラウンドごとに1ディレクトリ
-    ├── qa.md
-    ├── verdict.json
-    ├── build-notes.md
-    ├── codex-review.md
-    ├── test-changes.json
-    ├── reported-issues.json
-    ├── proposals/
-    ├── lenses/
-    └── screenshots/
+└── plans/
+    ├── 01-pomodoro-timer/   # 完了した plan。読み取り専用の記録
+    └── 02-csv-export/       # 現在の plan
+        ├── spec.md              # planner の出力: この plan が追加・変更すること
+        ├── state.json           # この plan の run の状態
+        ├── ledger.jsonl         # コスト台帳。hook がエージェントの transcript から追記する
+        ├── issues.jsonl         # 検証を通ったすべての verdict が挙げた issue と、各ラウンドの記録
+        ├── backlog.jsonl        # 仕様を書いたあとで見つかった、この plan が追加でやるべきこと
+        ├── reported-issues.jsonl # あなたが報告した欠陥と、各 verdict がそれをどう判定したか
+        ├── handoff.md           # コンテキストリセット用の引き継ぎファイル(毎回書き直す)
+        ├── journal.md           # 追記のみの、人間向けログ
+        ├── sprints/01/          # スプリント番号は plan ごとに 01 から
+        │   ├── backlog-items.json # このスプリントの前に planner が spec.md に書き込む、承認済みの backlog の項目
+        │   ├── known-issues.json # 以前に見つかり、解決が確認されていない issue。このスプリントの contract に渡される
+        │   ├── reported-issues.json # あなたの open の報告。このスプリントのビルドとその evaluator に渡される
+        │   ├── contract.md      # generator が提案し、evaluator が受諾する
+        │   ├── build-notes.md   # generator の完了報告(完了 / 部分的 / 未着手) + セルフチェック
+        │   ├── codex-review.md  # diff の独立レビュー(codex が入っている場合)
+        │   ├── test-changes.json # そのラウンドがテストに何をしたか(スクリプトが出力)
+        │   ├── rules-to-check.json # このラウンドの diff が当たったプロジェクトルール
+        │   ├── proposals/       # エージェントが突き当たった仕様の抜け: generator.json、evaluator.json、evaluator-<lens>.json
+        │   ├── diagnosis/       # 診断 workflow のときだけ: 証拠、仮説、診断
+        │   ├── lenses/          # 並列評価のときだけ: 観点ごとの verdict
+        │   ├── qa.md            # ラウンドの判定(人間向け)
+        │   ├── verdict.json     # ラウンドの判定(機械向け)
+        │   └── screenshots/
+        └── final/01/            # plan の最後の評価。ラウンドごとに1ディレクトリ
+            ├── qa.md
+            ├── verdict.json
+            ├── build-notes.md
+            ├── codex-review.md
+            ├── test-changes.json
+            ├── reported-issues.json
+            ├── proposals/
+            ├── lenses/
+            └── screenshots/
 ```
+
+### plan: 開発の単位
+
+プロジェクトは **plan** を1つずつ積み重ねて作ります。plan は、1つのアイデアを仕様から final
+assessment の pass まで運ぶ開発の単位で、専用のディレクトリ `.harness/plans/NN-<slug>/` に、
+自分の `spec.md`、01 から始まるスプリント、final assessment、backlog、issue の記録、コスト台帳、
+handoff、journal を持ちます。plan が `done` になったあとの次の機能は、古い plan を伸ばすのではなく
+新しい plan として始めます。何を頼み、何を作り、何が見つかったかを、開発の単位ごとに分けて読めます。
+
+```
+/crystal-harness:plan a pomodoro timer with session history    # → .harness/plans/01-pomodoro-timer/
+/crystal-harness:build                                         # … done
+/crystal-harness:plan export the session history to CSV       # → .harness/plans/02-csv-export/
+/crystal-harness:build
+```
+
+- **現在の plan は1つだけで、書き込まれるのはそこだけです。** `/crystal-harness:build`、`:backlog`、
+  `:issue`、`:qa` は現在の plan に対して働きます。完了した plan は記録であり、guard はどの
+  エージェントにも、現在の plan 以外のディレクトリへの書き込みを許しません。
+- **新しい plan を始められるのは、現在の plan が `done` のときだけです。** ビルド途中の plan が
+  あると `/crystal-harness:plan` は止まり、その plan の backlog を案内します。始める前に、
+  完了した plan に残っている backlog の項目と open の報告を見せて、どうするかを尋ねます。
+  それらは元の plan に残り、新しい plan のビルドが拾うことはないからです。
+- **2つ目以降の plan の `spec.md` は、その plan が追加・変更することだけを書きます。** planner は
+  以前の plan の仕様を読み、「Builds on」の節でそれらを名指しします。すでにあるものは書き直しません。
+- **2つ目以降の plan の final assessment は、その plan の仕様を採点します。** 以前の plan が
+  作ったものは、毎ラウンド全体を実行するプロジェクトのテストスイートが守ります。plan の
+  `baseCommit` で通っていたテストが落ちれば、どの plan のコードであっても blocking issue です。
+  テストがカバーしていない既存機能は再検証されないので、pass の報告はその旨を述べます。
+- **`rules.json` と `config.json` はプロジェクトのもの**で、plan をまたいで効きます。
+- **完了した plan を読むには** `/crystal-harness:status <plan-id>` を使います。スクリプトでは
+  `backlog.py list`、`reported_issues.py list`、`rules.py issues`、`rules.py candidates`、
+  `ledger.py report` が `--plan <id>` を取り、`plans.py list` がすべての plan と現在地を一覧します。
+
+backlog と plan の使い分け: 現在の plan の仕事に属する小さな追加は `/crystal-harness:backlog`、
+それ自体が1つの機能で、作る前に仕様を見て承認したいものは `/crystal-harness:plan` です。
+
+以下の説明に出てくる `spec.md`、`state.json`、`backlog.jsonl` などのファイルと `sprints/`、`final/` は、
+すべて現在の plan のディレクトリの中にあります。
 
 完全な定義、2つの JSON Schema、`handoff.md` のテンプレートは
 `crystal-harness:harness-protocol` skill にあります。
@@ -276,7 +342,7 @@ text, not write report files」というメッセージで拒否します。こ�
 
 ### コスト台帳
 
-`.harness/ledger.jsonl` は、各エージェントにかかったコストを記録する追記専用のファイルです。
+plan の `ledger.jsonl` は、各エージェントにかかったコストを記録する追記専用のファイルです。
 エージェント、フェーズ、スプリント、ラウンド、所要時間のほか、トークン数を input・cache write・
 cache read・output の4区分で持ちます。
 
@@ -634,7 +700,7 @@ codex レビューと同じく、このファイルはどちらのエージェ�
 
 ラウンドの `verdict.json` は、同じスプリントの次のラウンドで上書きされます。issue の履歴は verdict
 には残りません。そこで、検証を通った verdict が出るたびに(issue のない pass も含めて)、
-`scripts/rules.py record` が `.harness/issues.jsonl` に追記します。追記するのは、issue ごとの1行
+`scripts/rules.py record` が plan の `issues.jsonl` に追記します。追記するのは、issue ごとの1行
 (blocking かどうかを問わず、再現手順・期待される動作・原因つき)と、ラウンドそのものの1行です。
 ラウンドの行があるので、issue を1つも挙げなかったラウンドも「前のラウンドの issue を解消した
 ラウンド」として数えられます。
@@ -736,7 +802,7 @@ non-blocking issue は、何かが見直すまで open のままです。これ�
 入りません。issue とは、プロダクトが仕様の言うことに届いていないことです。ここで届いていないのは
 仕様のほうです。しかも、どちらにもほかに行き場がありませんでした。contract は受諾されたら変えられず、
 スプリントは `spec.md` だけから切り出され、final assessment は `spec.md` だけを採点するからです。
-`.harness/backlog.jsonl` がこの両方を持ち、`scripts/backlog.py` が管理します。
+plan の `backlog.jsonl` がこの両方を持ち、`scripts/backlog.py` が管理します。
 
 項目が入る経路は2つあります。
 
@@ -846,7 +912,7 @@ run が完了していると伝えるだけで、すでに pass した final ass
 入口が違います。backlog は仕様が述べていないことのためのもので、そこに入った項目は仕様を変えます。
 欠陥は向きが逆です。どうなるべきかは仕様がすでに述べていて、プロダクトがそれに届いていません。
 だから `spec.md` はそのままで、計画も contract も作らず、変わらなければならないのはプロダクトのほうです。
-あなたの報告は `.harness/reported-issues.jsonl` が持ち、`scripts/reported_issues.py` が管理します。
+あなたの報告は plan の `reported-issues.jsonl` が持ち、`scripts/reported_issues.py` が管理します。
 独立した追記専用のファイルにしているのは、ビルドが動いているかもしれない間に、ループの外から
 書き込まれるからです。
 
@@ -941,7 +1007,7 @@ generator に「パッチは失敗した、アプローチを変えよ」と伝�
 
 小さなルールが2つあります。どちらも、失敗の出どころを見誤らないためのものです。
 
-`/crystal-harness:init` は、run が始まった時点のコミットを記録します。原因がそのコミットから
+`/crystal-harness:plan` は、plan が始まった時点のコミットを記録します(0.23.0 より前に始めた run では `/crystal-harness:init` が記録していました)。原因がそのコミットから
 変わっていない欠陥には `preExisting` の印が付きます。リグレッションではなく、引き継いだものという
 意味です。この印は割引ではありません。issue が blocking になる条件は変わらず、final assessment では
 仕様がその振る舞いを約束している限り blocking です。変わるのは、欠陥の読み方と直し方であって、
@@ -1229,6 +1295,8 @@ crystal-harness/
 │   ├── validate_verdict.py              # verdict.json のスキーマ + モードごとに pass が意味してよいこと
 │   ├── validate_contract.py             # contract.md の基準数の上限、スコープの大きさ、ID の整合性、既知の issue の扱いの明記
 │   ├── codex_review.py                  # codex プラグインを探し、diff をレビューし、codex-review.md を書く
+│   ├── plan_paths.py                    # plan のディレクトリの解決。ほかのスクリプトと guard がすべてここを通る
+│   ├── plans.py                         # plan: 空の索引の作成、現在の plan、一覧、新しい plan の開始、0.23.0 より前の run の移行
 │   ├── test_guard.py
 │   ├── test_validate_verdict.py
 │   ├── test_validate_contract.py
@@ -1239,6 +1307,7 @@ crystal-harness/
 │   ├── test_team_build.py
 │   ├── test_rules.py
 │   ├── test_backlog.py
+│   ├── test_plans.py
 │   ├── test_reported_issues.py
 │   ├── test_returned_files.py
 │   └── test_subagent_filenames.py
@@ -1263,6 +1332,7 @@ python3 crystal-harness/scripts/test_merge_verdicts.py
 python3 crystal-harness/scripts/test_team_build.py
 python3 crystal-harness/scripts/test_rules.py
 python3 crystal-harness/scripts/test_backlog.py
+python3 crystal-harness/scripts/test_plans.py
 python3 crystal-harness/scripts/test_reported_issues.py
 python3 crystal-harness/scripts/test_returned_files.py
 python3 crystal-harness/scripts/test_subagent_filenames.py
@@ -1338,6 +1408,14 @@ non-blocking issue を修正済みと呼ばないこと、ラウンドの行が�
 トリガーのないルールや何にでも当たるトリガーの拒否、そして判定の処理。
 `.harness/rules.json` に書かれたルール自身のキーワードが、追加した瞬間にそのルールを発火させない
 ことも含む。
+
+**plan に 97 ケース**: 最初の plan の前には記録がどこにも書かれないこと、新しい plan が
+現在の plan が `done` のときにだけ始められること(未着手なら計画し直し、ビルド途中なら拒否)、
+backlog・報告・issue の記録・コスト台帳が現在の plan のディレクトリに入り、番号が plan ごとに
+振り直されること、完了した plan の記録を `--plan` で読めること、guard が現在の plan の中では
+これまでと同じ規則を適用し、完了した plan と `plans.json` への書き込みをどのエージェントにも
+許さないこと、`plans.json` が読めないときはどの plan にも書かせないこと、0.23.0 より前の run が
+そのまま動き、`done` になってからだけ中身を変えずに `plans/01-…` へ移せること。
 
 **backlog に 74 ケース**: 人間が追加した項目が、求めた時点で承認済みになること、その文面をファイルから
 取り、引用符・バッククォート・`$(…)` も含めて書かれたとおりに記録すること、大文字小文字や空白だけを

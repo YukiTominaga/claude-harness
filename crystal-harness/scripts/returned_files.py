@@ -51,6 +51,8 @@ import os
 import re
 import sys
 
+import plan_paths as pp
+
 NOTES = "build-notes.md"
 # The generator's notes before 0.16.0. Claude Code refuses a subagent's Write to
 # it, so nothing writes it any more; a round directory from an older run may
@@ -157,8 +159,8 @@ def cmd_capture(_args):
         if not isinstance(event, dict) or event.get("hook_event_name") != "SubagentStop":
             return 0
         project_dir = os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or os.getcwd()
-        if not os.path.isfile(os.path.join(project_dir, ".harness", "state.json")):
-            return 0  # not a harness run
+        if pp.require_run(project_dir) is not None:
+            return 0  # not a harness run, or no plan yet
         agent_type, agent_id = event.get("agent_type"), event.get("agent_id")
         message = event.get("last_assistant_message")
         if not placeable(agent_type) or not isinstance(agent_id, str) or not agent_id:
@@ -231,21 +233,11 @@ def choose(found, agent_id, agent):
     ]
 
 
-def round_dir_of(project_dir, round_dir):
-    """The project-relative round directory, or None if it is not .harness/{sprints,final}/NN."""
-    full = os.path.realpath(round_dir if os.path.isabs(round_dir) else os.path.join(project_dir, round_dir))
-    rel = os.path.relpath(full, project_dir)
-    parts = rel.split(os.sep)
-    if len(parts) == 3 and parts[0] == ".harness" and parts[1] in ("sprints", "final") and parts[2] not in ("", ".", ".."):
-        return "/".join(parts)
-    return None
-
-
 def cmd_place(args):
     project_dir = os.path.realpath(args.project_dir)
-    rel_round = round_dir_of(project_dir, args.round_dir)
+    rel_round = pp.round_dir_rel(project_dir, args.round_dir)
     if rel_round is None:
-        return fail([f"{args.round_dir} is not a round directory (.harness/sprints/NN or .harness/final/NN) of this project"])
+        return fail([f"{args.round_dir} is not a round directory ({pp.round_dir_help(project_dir)}) of the current plan"])
     chosen = choose(load_captures(project_dir), args.agent_id, args.agent)
     if isinstance(chosen, list):
         return fail(chosen)
@@ -276,7 +268,7 @@ def cmd_place(args):
 
     written = []
     for name, content in blocks:
-        target = os.path.join(project_dir, rel_round, *name.split("/"))
+        target = os.path.join(project_dir, *rel_round.split("/"), *name.split("/"))
         os.makedirs(os.path.dirname(target), exist_ok=True)
         data = content.encode("utf-8")
         with open(target, "wb") as f:
@@ -300,7 +292,7 @@ def cmd_place(args):
     entry += [f"- `{path}` — {size} bytes, sha256 {digest}" for path, size, digest in written]
     entry += [f"The agent said: {line}" for line in rejections] or ["The agent quoted no `Write rejected:` line."]
     entry.append(f"Its full final response is kept at `{os.path.relpath(kept, project_dir)}`.")
-    with open(os.path.join(project_dir, ".harness", "journal.md"), "a", encoding="utf-8") as f:
+    with open(pp.plan_path(project_dir, "journal.md"), "a", encoding="utf-8") as f:
         f.write("\n".join(entry) + "\n")
     print("\n".join(entry[1:]))
     return 0

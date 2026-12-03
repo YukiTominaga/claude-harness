@@ -35,7 +35,8 @@ which of those you are. Do that part and no other.
 Your prompt gives you the round directory, the issue id, the commit, and the path
 of the `verdict.json` that reported the issue. Read the issue there: its `repro`,
 `observed`, `expected` and the `cause` the evaluator proposed — a proposal, made
-from outside, and possibly wrong. Read `.harness/handoff.md` for "Approaches
+from outside, and possibly wrong. `<plan>` is the plan directory the round
+directory sits in — two levels above it. Read `<plan>/handoff.md` for "Approaches
 already tried and rejected": each of those is a fact any explanation has to
 account for. Everything you write goes in `<round dir>/diagnosis/<issue id>/`.
 

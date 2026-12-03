@@ -47,6 +47,8 @@ import re
 import subprocess
 import sys
 
+import plan_paths as pp
+
 try:
     import fcntl
 except ImportError:  # no flock: commits are then serialised only by git's own index lock
@@ -270,15 +272,16 @@ def cmd_activate(args):
     if code != 0:
         return code
     split_path = os.path.realpath(args.split)
-    parts = os.path.relpath(os.path.dirname(split_path), project_dir).split(os.sep)
-    if len(parts) != 3 or parts[0] != ".harness" or parts[1] not in ("sprints", "final"):
-        print("team_build: the split plan must be .harness/sprints/NN/split.json or .harness/final/NN/split.json", file=sys.stderr)
+    round_rel = pp.round_dir_rel(project_dir, os.path.dirname(split_path))
+    if round_rel is None or os.path.basename(split_path) != "split.json":
+        print(f"team_build: the split plan must be split.json in a round directory of the current plan "
+              f"({pp.round_dir_help(project_dir)})", file=sys.stderr)
         return 1
     plan = read_json(split_path)
     active = {
         "interfaces": plan.get("interfaces", []),
         "builders": plan["builders"],
-        "roundDir": "/".join(parts),
+        "roundDir": round_rel,
         "base": git(project_dir, "rev-parse", "HEAD").stdout.strip(),
         "activatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }

@@ -8,7 +8,7 @@ harness-protocol skill. The design of the harness assumes two boundaries hold:
   journal.md, config.json, spec.md) or the cost ledger (ledger.jsonl). A generator that writes its own verdict or
   its own handoff is self-grading, which destroys the whole design.
 - The evaluator never edits what it grades. Its writes are confined to its own
-  round directories under .harness/sprints/ and .harness/final/ (where
+  round directories under the current plan's sprints/ and final/ (where
   contract.md review blocks, qa.md, verdict.json and screenshots live) and the
   Playwright scratch area .harness/artifacts/. It may not write the
   generator's notes — build-notes.md, or the legacy report.md of a run started
@@ -32,11 +32,17 @@ import os
 import re
 import sys
 
+import plan_paths as pp
+
 # `lenses/` holds the per-lens verdicts of a parallel evaluation and the
 # reproduction results — verdicts in every sense that matters.
 PROTECTED_LEAVES = ("qa.md", "verdict.json", "screenshots", "lenses")
 ORCHESTRATOR_LEAVES = (
     "state.json", "handoff.md", "journal.md", "config.json", "spec.md", "ledger.jsonl",
+    # Which plans exist and which is current. Every script and this guard take
+    # "the current plan" from it, so an agent that could write it could point
+    # the run at another plan's verdicts.
+    "plans.json",
     "split.json",  # the ACTIVE split plan of a team build: it is what bounds each builder
     # The project's learned rules and the issue log they are drawn from. A
     # generator that can edit them can delete the rule that would catch it.
@@ -364,7 +370,7 @@ def main():
                 "harness-generator may not touch .harness/captures/ through the shell. It holds "
                 "agents' final responses, kept by a hook; nothing an agent writes belongs there."
             )
-        for leaf in ("state.json", "handoff.md", "journal.md", "ledger.jsonl"):
+        for leaf in ("state.json", "handoff.md", "journal.md", "ledger.jsonl", "plans.json"):
             if leaf in lowered:
                 deny(
                     f"harness-generator may not touch {leaf} through the shell. "
@@ -397,6 +403,27 @@ def main():
         allow()
 
     rel, parts = project_relative(target, real_cwd)
+
+    # A plan's files live in .harness/plans/<id>/. From here on `parts` is the
+    # path as if the plan directory were .harness/ itself — which is also what a
+    # run started before 0.23.0 looks like — so one set of rules covers both.
+    plan_id, parts = pp.strip_plan(parts)
+    if plan_id is not None:
+        try:
+            current = pp.current_id(real_cwd)
+        except pp.NoPlan:
+            current = None  # an unreadable plans.json names no plan an agent may write in
+        if len(parts) == 1:
+            deny(
+                f"{event.get('agent_type')} may not write {rel}. .harness/plans/ holds one directory per "
+                "plan, created by scripts/plans.py; nothing else belongs directly in it."
+            )
+        if current is None or plan_id != current.casefold():
+            deny(
+                f"{event.get('agent_type')} may not write {rel}. It belongs to plan {plan_id}, and the "
+                f"current plan is {current or 'not set'}. A finished plan is the record of what was "
+                "asked for, built and found in it — read it, do not change it."
+            )
 
     if agent == "harness-generator":
         if is_verdict_artifact(parts):
@@ -479,7 +506,7 @@ def main():
     if agent == "harness-evaluator" and not evaluator_may_write(parts):
         deny(
             f"harness-evaluator may not write {rel}. The evaluator writes only its "
-            "round artifacts under .harness/sprints/NN/ or .harness/final/NN/ "
+            "round artifacts under the current plan's sprints/NN/ or final/NN/ "
             "(qa.md, verdict.json, screenshots, lenses/, the contract review block, its own "
             f"{PROPOSALS_LEAF}/evaluator.json or {PROPOSALS_LEAF}/evaluator-<lens>.json) and "
             ".harness/artifacts/. It does not edit what it grades and does not "

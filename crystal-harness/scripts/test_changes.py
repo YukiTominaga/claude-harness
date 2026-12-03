@@ -23,7 +23,7 @@ of a false alarm is one round verified in full instead of carried; the cost of
 a miss is a pass nobody earned.
 
 Usage:
-    python3 test_changes.py --base <commit> --out .harness/final/02/test-changes.json
+    python3 test_changes.py --base <commit> --out <plan>/final/02/test-changes.json
     python3 test_changes.py            # no base: everything since the empty tree
 
 Exit 0 with the report written (weakened or not). Exit 1 if git could not

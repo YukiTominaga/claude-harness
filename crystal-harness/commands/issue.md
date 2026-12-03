@@ -6,7 +6,7 @@ allowed-tools: Read, Write, Bash, Glob, Grep
 
 Evaluators find defects, and so does a person using the product. This command is
 how the human says "this is broken": the report is kept in
-`.harness/reported-issues.jsonl` by a script, handed to the next build as work that
+`<plan>/reported-issues.jsonl` by a script, handed to the next build as work that
 has to be done, and the evaluator of that round has to answer for it — fixed, still
 present, or returned to the human. It is fixed when an evaluator has exercised the
 behaviour and found it right, not when the generator says so.
@@ -16,15 +16,25 @@ does not cover, or a change of mind about what it says, is not a defect: that go
 through `/crystal-harness:backlog`, which changes the spec. This command never
 changes the spec.
 
-Read the `crystal-harness:harness-protocol` skill. Require `.harness/state.json`;
-without it, say so and point at `/crystal-harness:init`.
+Read the `crystal-harness:harness-protocol` skill. Resolve the current plan first — `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plans.py" current`
+prints its directory, which is `<plan>` below.
+Require `<plan>/state.json`; if `plans.py current` exits 3 there is no plan yet —
+say so and point at `/crystal-harness:plan <idea>` — and if it exits 1, at
+`/crystal-harness:init`.
+
+A report is recorded in the current plan's `reported-issues.jsonl` and rides along
+with that plan's next build, **whichever plan built the behaviour that is wrong**:
+a finished plan is a record and is never reopened, so a defect in something an
+earlier plan built is fixed and re-checked by the current one. Ids (`H-n`) start
+again in each plan; `reported_issues.py list --plan <id>` prints a finished plan's.
 
 This command never changes `phase`, never edits code and never starts a build. It
 can be run at any time, including while a sprint is in progress in another session.
 
 ## With an argument — report a defect
 
-`$ARGUMENTS` is what the human saw. Before recording it, read `.harness/spec.md`
+`$ARGUMENTS` is what the human saw. Before recording it, read `<plan>/spec.md` — and, in a plan after the first, the
+earlier plans' specs it names under "Builds on", since the behaviour may be theirs —
 and check one thing: **does the spec plainly say the product should behave the way
 the report complains about?** If it does, quote the sentence and tell the human
 that, as the spec stands, this is a change to the spec rather than a defect, and
@@ -91,4 +101,4 @@ that is already resolved cannot be withdrawn, and the script says so.
 never mark one fixed — there is no command for that, on purpose. Append one line
 per withdrawal to `journal.md`.
 
-Never edit `.harness/reported-issues.jsonl` by hand.
+Never edit `<plan>/reported-issues.jsonl` by hand.

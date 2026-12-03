@@ -65,6 +65,9 @@ class Project:
         os.makedirs(os.path.join(self.round_dir, "lenses"))
         with open(os.path.join(self.root, ".harness", "config.json"), "w", encoding="utf-8") as f:
             json.dump({"harness": {"browserVerification": browser}}, f)
+        # A round directory is one of a plan; without a state.json there is no plan to hold it.
+        with open(os.path.join(self.root, ".harness", "state.json"), "w", encoding="utf-8") as f:
+            json.dump({"schemaVersion": 3, "phase": "qa"}, f)
         for args in (["init", "-q"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"]):
             subprocess.run(["git", "-C", self.root, *args], check=True, capture_output=True)
         with open(os.path.join(self.root, "app.py"), "w", encoding="utf-8") as f:

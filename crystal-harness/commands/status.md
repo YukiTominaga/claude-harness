@@ -1,15 +1,42 @@
 ---
-description: Print the current harness phase, sprint and final-round tables with score trends, the cost ledger, open blocking issues, what became of every issue the run raised, the defects the human reported, and the backlog.
+description: Print every plan of this project and where each stands, then for the current plan — or a finished one you name — the phase, sprint and final-round tables with score trends, the cost ledger, open blocking issues, what became of every issue the run raised, the defects the human reported, and the backlog.
+argument-hint: "[plan-id]"
 allowed-tools: Read, Glob, Grep, Bash
 ---
 
-Report the state of this harness run. Read-only: change nothing, spawn nothing.
+Report the state of this harness project. Read-only: change nothing, spawn nothing.
 
-Read `.harness/state.json`, `.harness/config.json`, `.harness/handoff.md`, and every
-`verdict.json` under `.harness/sprints/` and `.harness/final/`. If `.harness/` does
-not exist, say so and point at `/crystal-harness:init`.
+If `.harness/` does not exist, say so and point at `/crystal-harness:init`.
+
+**Which plan.** `$1`, when given, is the id of a plan to report on (`01-kanban-board`)
+— a finished one, normally. Then `<plan>` below is `.harness/plans/$1`, and every
+script call below takes `--plan $1`. Without `$1`, `<plan>` is the current plan:
+
+```
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plans.py" current
+```
+
+If that exits 3 the project is initialized and has no plan yet: print the "Plans"
+section, say that `/crystal-harness:plan <idea>` starts the first one, and stop.
+
+Read `<plan>/state.json`, `.harness/config.json`, `<plan>/handoff.md`, and every
+`verdict.json` under `<plan>/sprints/` and `<plan>/final/`.
 
 Print exactly this, in this order.
+
+## Plans
+
+Run the plugin's reader and print its output verbatim:
+
+```
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plans.py" list
+```
+
+It lists every plan — each a unit of development with its own spec, sprints,
+assessment, backlog and logs — with its phase, and marks the current one. Then say
+in one line which plan everything below is about, and that
+`/crystal-harness:status <plan-id>` shows any of the others. If the current plan is
+`done`, add that a further feature is started with `/crystal-harness:plan <idea>`.
 
 ## Run
 
@@ -96,7 +123,7 @@ from `issues.jsonl` or from the verdicts yourself:
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rules.py" issues
 ```
 
-It lists every issue any validated verdict of this project raised, blocking or
+It lists every issue any validated verdict of this plan raised, blocking or
 not, under the sprint or the final assessment that raised it (`sprint-02/B-1`,
 `final/B-api-1` — the same id in two sprints is two issues), and says what the log
 can support about each: **open** (in the latest recorded round), **resolved** (it
@@ -145,6 +172,9 @@ assessment never takes the backlog up on its own. If anything is held, say that
 it stays out of every build until the human approves it again.
 
 ## Next action
+
+When reporting on a plan that is not the current one, print "This plan is finished;
+nothing acts on it." and stop here.
 
 The "Next action" line from `handoff.md`, verbatim, plus the command that performs it.
 If `handoff.md`'s phase/sprint disagrees with `state.json`, say the handoff is stale

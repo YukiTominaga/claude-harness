@@ -67,7 +67,7 @@ pinned interfaces, and the other builders. You are a `harness-generator` — eve
 rule in your agent definition holds — working beside others in the same working
 tree, which adds these:
 
-- **Write only your own paths.** The active plan is `.harness/split.json` (read it
+- **Write only your own paths.** The active split plan is `.harness/split.json` (read it
   with Read). A hook denies a write anywhere else, and that denial is the design
   working, not an obstacle. If the product needs a change in someone else's path,
   message that builder by name (`builder-<theirs>`) and say exactly what you need;

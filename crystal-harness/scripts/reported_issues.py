@@ -30,14 +30,14 @@ fixed is still the evaluator's finding, never the generator's claim.
 - `list` says where every report stands. Nothing stores a status; it is derived
   from the log.
 
-The file, `.harness/reported-issues.jsonl`, is JSON Lines and append-only — it is
+The file, the plan's `reported-issues.jsonl`, is JSON Lines and append-only — it is
 written from `/crystal-harness:issue` while a build may be running elsewhere, so
 nothing ever rewrites it.
 
 Usage:
     reported_issues.py add --text-file .harness/artifacts/reported-issue.txt
-    reported_issues.py hand --out .harness/sprints/03/reported-issues.json
-    reported_issues.py record .harness/sprints/03/verdict.json
+    reported_issues.py hand --out <plan>/sprints/03/reported-issues.json
+    reported_issues.py record <plan>/sprints/03/verdict.json
     reported_issues.py withdraw H-2 [--note-file …]
     reported_issues.py list [--status open] [--json]
 """
@@ -51,12 +51,16 @@ import re
 import subprocess
 import sys
 
+import plan_paths as pp
+
 try:
     import fcntl
 except ImportError:  # Windows: appends are still single write() calls
     fcntl = None
 
-LOG = os.path.join(".harness", "reported-issues.jsonl")
+LOG = "reported-issues.jsonl"  # in the plan directory (scripts/plan_paths.py)
+# Set by `list --plan <id>` to read a finished plan's reports; None is the current plan.
+PLAN = None
 REPORT_ID = re.compile(r"^H-[0-9]+$")
 SCOPE = "human"
 RESULTS = ("fixed", "present", "returned")
@@ -78,30 +82,12 @@ def read_json(path):
         return json.load(f)
 
 
-def harness_dir(project_dir):
-    return os.path.join(project_dir, ".harness")
-
-
 def require_run(project_dir):
-    if not os.path.isfile(os.path.join(harness_dir(project_dir), "state.json")):
-        return f"{harness_dir(project_dir)}/state.json does not exist — this is not a harness run"
-    return None
+    return pp.require_run(project_dir, PLAN)
 
 
 def run_position(project_dir):
-    """(phase, sprint, round) from state.json, each None when unavailable."""
-    try:
-        state = read_json(os.path.join(harness_dir(project_dir), "state.json"))
-    except Exception:  # noqa: BLE001
-        return None, None, None
-    if not isinstance(state, dict):
-        return None, None, None
-
-    def int_or_none(value):
-        return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-    phase = state.get("phase") if isinstance(state.get("phase"), str) else None
-    return phase, int_or_none(state.get("currentSprint")), int_or_none(state.get("currentRound"))
+    return pp.run_position(project_dir, PLAN)
 
 
 def head_commit(project_dir):
@@ -152,8 +138,11 @@ def text_argument(inline, path, name):
 
 def load_log(project_dir):
     """(reports, results, withdrawals), in the order they were written."""
-    path = os.path.join(project_dir, LOG)
     reports, results, withdrawals = [], [], []
+    try:
+        path = pp.plan_path(project_dir, LOG, plan=PLAN)
+    except pp.NoPlan:  # no plan yet: nothing has been reported
+        return reports, results, withdrawals
     if os.path.isfile(path):
         with open(path, "r", encoding="utf-8") as f:
             for line in f:
@@ -176,7 +165,7 @@ def load_log(project_dir):
 def append_lines(project_dir, entries):
     if not entries:
         return
-    path = os.path.join(project_dir, LOG)
+    path = pp.plan_path(project_dir, LOG, plan=PLAN)
     data = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries).encode("utf-8")
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
     try:
@@ -415,6 +404,10 @@ def cmd_withdraw(args):
 
 def cmd_list(args):
     project_dir = os.path.abspath(args.project_dir)
+    if PLAN is not None:
+        problem = require_run(project_dir)
+        if problem:
+            return fail(problem)
     records = report_state(project_dir)
     counts = count_state(records)
     shown = [r for r in records if args.status is None or r["status"] == args.status]
@@ -473,8 +466,11 @@ def main():
     p = sub.add_parser("list", help="where every report stands")
     p.add_argument("--status", choices=STATUS_ORDER, default=None)
     p.add_argument("--json", action="store_true")
+    p.add_argument("--plan", default=None, help="a finished plan's id, to read its reports instead of the current plan's")
     p.add_argument("--project-dir", default=os.getcwd())
     args = parser.parse_args()
+    global PLAN
+    PLAN = getattr(args, "plan", None)
     commands = {"add": cmd_add, "hand": cmd_hand, "record": cmd_record, "withdraw": cmd_withdraw, "list": cmd_list}
     return commands[args.command](args)
 

@@ -1,5 +1,5 @@
 ---
-description: Run the harness build loop — sprint contracts, implementation, context resets, evaluation, revision, and the end-of-run final assessment — until the spec is built or the loop escalates to you.
+description: Run the harness build loop on the current plan — sprint contracts, implementation, context resets, evaluation, revision, and the end-of-plan final assessment — until that plan's spec is built or the loop escalates to you.
 allowed-tools: Read, Write, Bash, Glob, Grep, Skill, Agent, Workflow
 ---
 
@@ -11,8 +11,29 @@ Read the `crystal-harness:harness-protocol` skill before touching any file.
 
 ## Preconditions
 
-Require `.harness/config.json` and `.harness/spec.md`. If `spec.md` is missing, stop
-and point at `/crystal-harness:plan`.
+Require `.harness/config.json`. Then resolve the plan this command works on:
+
+```
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plans.py" current
+```
+
+It prints one line, the current plan's directory (`.harness/plans/02-csv-export`;
+`.harness` for a run started before 0.23.0). **Everywhere below, `<plan>` is that
+path.** Substitute it in every command you run, every `roundDir` you pass to a
+workflow, and every path you give an agent — an agent is never left to work the
+directory out, and the literal text `<plan>` is never passed anywhere. If it exits
+3 there is no plan yet: stop and point at `/crystal-harness:plan <idea>`.
+
+Require `<plan>/spec.md`. If it is missing, stop and point at
+`/crystal-harness:plan`.
+
+This command builds the current plan and no other. Sprint numbers, final rounds,
+the backlog, the issue logs and the ledger are all this plan's; a plan that
+finished earlier is read-only, and its sprints and verdicts are not this run's
+history. When this plan is not the project's first, its spec says only what it
+adds or changes and names the earlier plans' specs under "Builds on": give those
+paths, as read-only context, to the generator when it drafts a contract and to
+every evaluator — they are how each knows what the product already does.
 
 ### A run that is already done
 
@@ -27,8 +48,10 @@ last in `sprints`.
   open reports to the next final round (see "Issues the human reported"). If that
   writes a file, **reopen the assessment** as "The final assessment" describes —
   a fix and a re-check, no sprint. If it writes none, the run is finished: say so,
-  print the first lines of `backlog.py list` and `reported_issues.py list`, and
-  stop. Do not re-run an assessment that already passed.
+  print the first lines of `backlog.py list` and `reported_issues.py list`, say
+  that a further feature is started as its own plan with
+  `/crystal-harness:plan <idea>`, and stop. Do not re-run an assessment that
+  already passed.
 - It hands over items and says `needsSprint: false` → every item is spec only:
   the build already does what it says. Step 0 amends the spec and that is all.
   No sprint, no assessment: set `phase` back to `"done"`, rewrite the handoff,
@@ -72,7 +95,7 @@ one grading the same round would produce a verdict nobody asked for.
 ## The ledger records itself — keep `state.json` ahead of it
 
 You do not append ledger entries for agents. A `SubagentStop` hook sums each
-agent's token usage from its transcript and appends to `.harness/ledger.jsonl`
+agent's token usage from its transcript and appends to `<plan>/ledger.jsonl`
 when the agent finishes (see `harness-protocol`). Two things are still yours:
 
 - **Set `phase`, `currentSprint` and `currentRound` in `state.json` before you
@@ -168,7 +191,7 @@ directory:
 
 ```
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/codex_review.py" \
-  --out .harness/sprints/NN/codex-review.md \
+  --out <plan>/sprints/NN/codex-review.md \
   --scope branch --base <the commit the round started from> \
   [--required]
 ```
@@ -222,7 +245,7 @@ record what the round did to the tests:
 ```
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/test_changes.py" \
   --base <the commit the round started from> \
-  --out .harness/sprints/NN/test-changes.json
+  --out <plan>/sprints/NN/test-changes.json
 ```
 
 The base is the same commit you gave the codex review. Exit 0 means the report was
@@ -249,7 +272,7 @@ round and in both evaluation modes:
   ```
   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rules.py" match \
     --base <the commit the round started from> \
-    --out .harness/sprints/NN/rules-to-check.json
+    --out <plan>/sprints/NN/rules-to-check.json
   ```
 
   It writes the rules whose trigger this round's diff hits — usually none. Exit 1
@@ -260,11 +283,11 @@ round and in both evaluation modes:
 - **After a verdict validates**, pass or fail:
 
   ```
-  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rules.py" record .harness/sprints/NN/verdict.json
+  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rules.py" record <plan>/sprints/NN/verdict.json
   ```
 
   The next round overwrites that verdict; this appends its issues to
-  `.harness/issues.jsonl`, together with one line for the round itself, so that a
+  `<plan>/issues.jsonl`, together with one line for the round itself, so that a
   round which raised nothing is still on record as having cleared the one before
   it. Run it for every validated verdict, a clean pass included.
   `/crystal-harness:rules` and `rules.py issues` both read that log.
@@ -280,7 +303,7 @@ proposing rules is a separate, human-approved step.
 
 ## The backlog
 
-`.harness/backlog.jsonl` holds what the product should also do and `spec.md` does
+`<plan>/backlog.jsonl` holds what the product should also do and `spec.md` does
 not say: requirements the human added with `/crystal-harness:backlog` after
 planning, and gaps in the spec that agents ran into while building or grading.
 `scripts/backlog.py` keeps it. You never write an item, a decision or the file
@@ -326,7 +349,7 @@ second line and writes it into the file: `false` when every handed item is
 
 ## Issues the human reported
 
-`.harness/reported-issues.jsonl` holds defects the human found by using the
+`<plan>/reported-issues.jsonl` holds defects the human found by using the
 product and reported with `/crystal-harness:issue`. `scripts/reported_issues.py`
 keeps it. A report is not a backlog item: the spec already says what should
 happen, so nothing is planned or contracted — the report rides along with the next
@@ -374,9 +397,9 @@ it came back — do not spawn the next generator on a guess. Run the plugin's
 
 ```json
 {
-  "roundDir": ".harness/final/02",
+  "roundDir": "<plan>/final/02",
   "issueId": "B-api-1",
-  "verdictPath": ".harness/final/02/verdict.json",
+  "verdictPath": "<plan>/final/02/verdict.json",
   "commit": "<git rev-parse HEAD>",
   "scratchDir": "<a directory outside the project, e.g. from mktemp -d>"
 }
@@ -420,7 +443,7 @@ verdict, summarising it into `state.json`, branching) is unchanged.
 
    ```json
    {
-     "roundDir": ".harness/final/02",
+     "roundDir": "<plan>/final/02",
      "phase": "final",
      "sprint": null,
      "round": 2,
@@ -428,10 +451,17 @@ verdict, summarising it into `state.json`, branching) is unchanged.
      "browser": false,
      "reproduce": true,
      "recheck": { "previousCommit": "<commit the previous round graded>",
-                  "previousRoundDir": ".harness/final/01" }
+                  "previousRoundDir": "<plan>/final/01" },
+     "earlierSpecs": [".harness/plans/01-kanban-board/spec.md"],
+     "baseCommit": "<state.json baseCommit>"
    }
    ```
 
+   - `roundDir` is the resolved path — `.harness/plans/02-csv-export/final/02`,
+     never the literal `<plan>`.
+   - `earlierSpecs` is the `spec.md` of every plan before this one, in order
+     (`plans.py list --json` gives each plan's `directory`); leave it out, with
+     `baseCommit`, in the project's first plan.
    - `phase` is `"sprint"` or `"final"`; `sprint` is the sprint index, or `null`.
    - `round` is the number the verdict will carry — the same value you pass to
      the merge in step 4.
@@ -490,7 +520,7 @@ and do the normal build step. Never treat that as an error.
 1. **Split.** Set `phase: "building"` (and `currentRound` as the build step says).
    Spawn a fresh `harness-generator` **without a `name`**, in the **splitting**
    phase, with `config.json`, `spec.md`, the contract, and the round directory
-   `.harness/sprints/NN`. It writes `<round dir>/split.json` and no code.
+   `<plan>/sprints/NN`. It writes `<round dir>/split.json` and no code.
 2. **Validate**:
 
    ```
@@ -605,7 +635,7 @@ sprint that would be contracted next:
 
 ```
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/backlog.py" pending --sprint <NN> \
-  --out .harness/sprints/NN/backlog-items.json
+  --out <plan>/sprints/NN/backlog-items.json
 ```
 
 It writes the approved items that are not in the spec yet — never a held one —
@@ -625,14 +655,14 @@ spec before anything else:
 
    ```
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/backlog.py" specified \
-     --file .harness/sprints/NN/backlog-items.json
+     --file <plan>/sprints/NN/backlog-items.json
    ```
 
    Exit 0 records the items as in the spec. Exit 2 names the items `spec.md` does
    not mention: send that list, once, to a fresh planner in the amending phase.
    If the second attempt still exits 2, escalate — set `phase: "blocked"` with the
    printed lines. Never mark an item yourself and never edit `spec.md`.
-4. Read `git diff -- .harness/spec.md`. You are not reviewing the planner's
+4. Read `git diff -- <plan>/spec.md`. You are not reviewing the planner's
    judgement; you are looking for one thing: a change to a part of the spec no
    handed item touches. If there is one, name the section in the report block.
 5. Journal which items went in and which feature-ordering entries they became —
@@ -667,7 +697,7 @@ First write down what earlier sprints found and nobody has shown fixed:
 
 ```
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rules.py" carry --sprint <this sprint> \
-  --out .harness/sprints/NN/known-issues.json
+  --out <plan>/sprints/NN/known-issues.json
 ```
 
 It lists every issue from the log that is still open or unconfirmed — mostly
@@ -680,13 +710,13 @@ Spawn a **fresh `harness-generator`** with the sprint index and the paths to
 `config.json`, `spec.md` and `known-issues.json`. That file is the generator's view
 of earlier findings — every earlier sprint's, not only the last one's, and without
 what has since been fixed — so do not hand it earlier verdicts as well. It writes
-`.harness/sprints/NN/contract.md`.
+`<plan>/sprints/NN/contract.md`.
 
 Check the contract's shape before anyone reviews it:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/validate_contract.py" .harness/sprints/NN/contract.md \
-  --known-issues .harness/sprints/NN/known-issues.json
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/validate_contract.py" <plan>/sprints/NN/contract.md \
+  --known-issues <plan>/sprints/NN/known-issues.json
 ```
 
 It enforces the criterion cap (`harness.maxAcceptanceCriteria`, default 20), 3–7
@@ -725,14 +755,14 @@ Nothing more is needed to close a known issue the sprint took: `rules.py record`
 reads the contract beside each verdict, and when every criterion named for a taken
 issue passes, it notes in the log that this sprint closed it.
 
-Once the contract is accepted, run `backlog.py collect .harness/sprints/NN` ("The
+Once the contract is accepted, run `backlog.py collect <plan>/sprints/NN` ("The
 backlog"): drafting and reviewing a contract is where a gap in the spec is most
 often noticed.
 
 ### 3. Implement
 
 Set `phase: "building"` and `currentRound: 1`. Hand over the open reports from the
-human to `.harness/sprints/NN/reported-issues.json` ("Issues the human reported");
+human to `<plan>/sprints/NN/reported-issues.json` ("Issues the human reported");
 if that writes a file, the building generator gets its path beside the contract.
 (In a team build the builders are not given it; one generator works the reported
 issues after the team has stood down — step 9 of "Team build".) If
@@ -751,10 +781,10 @@ revision, or escalate if revisions are exhausted.
 ### 4. Codex review and test changes
 
 Run the codex review step described above against the sprint's diff, writing
-`.harness/sprints/NN/codex-review.md`. Skip it on exit 3 and carry on. Then run the
+`<plan>/sprints/NN/codex-review.md`. Skip it on exit 3 and carry on. Then run the
 test-changes step against the same base, writing
-`.harness/sprints/NN/test-changes.json`, and the `rules.py match` step of "Project
-rules", writing `.harness/sprints/NN/rules-to-check.json`.
+`<plan>/sprints/NN/test-changes.json`, and the `rules.py match` step of "Project
+rules", writing `<plan>/sprints/NN/rules-to-check.json`.
 
 ### 5. Context reset — mandatory
 
@@ -763,7 +793,7 @@ Before the evaluator runs:
 1. Note the current `lastGoodCommit` — on a revision round it is the commit the
    previous QA round graded, and step 6 needs it. Then update `state.json`
    (`phase: "qa"`, sprint status `qa`, `lastGoodCommit` = HEAD).
-2. Rewrite `.harness/handoff.md` in full, using the `harness-protocol` template.
+2. Rewrite `<plan>/handoff.md` in full, using the `harness-protocol` template.
    "Done" contains only work the generator verified. "Approaches already tried and
    rejected" carries forward from every prior round of this sprint.
 3. Append a journal entry.
@@ -801,13 +831,13 @@ it first ("A file an agent handed back"). Then validate the verdict with the
 plugin's checker — do not eyeball it against the schema yourself:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/validate_verdict.py" .harness/sprints/NN/verdict.json \
-  --test-changes .harness/sprints/NN/test-changes.json
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/validate_verdict.py" <plan>/sprints/NN/verdict.json \
+  --test-changes <plan>/sprints/NN/test-changes.json
 ```
 
 Leave `--test-changes` off only when the test-changes step wrote no file, and add
-`--rules .harness/sprints/NN/rules-to-check.json` and
-`--reported .harness/sprints/NN/reported-issues.json` whenever those files exist. The
+`--rules <plan>/sprints/NN/rules-to-check.json` and
+`--reported <plan>/sprints/NN/reported-issues.json` whenever those files exist. The
 script checks the full `qa-rubric` schema plus the consistency rules: a pass with
 blocking issues, failed criteria, a below-threshold score, or a `degraded` mode is
 a contradiction; a `headless` pass has to meet the extra conditions the rubric
@@ -882,6 +912,19 @@ passing sprints is found to be a collection of facades.
 
 Run it after the sprint loop ends for any reason other than an unresolved block.
 
+**In a plan after the first, the assessment grades this plan's spec — not the whole
+product over again.** `SPEC-n` criteria are derived from `<plan>/spec.md` alone.
+The earlier plans' specs, named under its "Builds on", go to the evaluator as
+read-only context: they say what the existing behaviour this plan touches is
+supposed to be, and nothing in them is a criterion. What those plans built is
+held by the project's own test suite, which every final round runs in full: a
+test that passed at this plan's `baseCommit` and fails now is a blocking issue of
+this round, whichever plan wrote the code under it. Tell the evaluator both
+things in its prompt, and give it `baseCommit` from `state.json`. If the project
+has no test suite covering an earlier plan's behaviour, nothing here re-verifies
+it — say so in the report when the assessment passes, rather than letting a pass
+read as "nothing that existed was broken".
+
 **An assessment is the run of final rounds that follows one sprint loop.** A run
 whose spec grew from the backlog after an assessment passed goes back to sprints
 — when the human runs this command again, never on its own — and is then assessed
@@ -913,11 +956,11 @@ the human has reported a defect since (`/crystal-harness:issue`). The spec has n
 changed, so there is nothing to plan or contract and nothing to assess afresh:
 
 1. `NN` is the directory after the last final round. Hand the open reports to
-   `.harness/final/NN/reported-issues.json`. No file → there is nothing to reopen.
+   `<plan>/final/NN/reported-issues.json`. No file → there is nothing to reopen.
 2. Set `phase: "final-building"` and `currentRound` to `NN`, rewrite the handoff,
    and clear `repeatedIssueFingerprints`. Spawn a fresh `harness-generator` with
    `config.json`, `spec.md` and that file, and the instruction to work the reported
-   issues only. It writes `.harness/final/NN/build-notes.md`.
+   issues only. It writes `<plan>/final/NN/build-notes.md`.
 3. Run round `NN` below from step 2 — the hand-over of step 1 is already done —
    as a **re-check** against the round that passed: give the evaluator that
    round's `verdict.json` and `commit`. It belongs to the same assessment, keeps
@@ -931,36 +974,36 @@ For round `NN`, starting at 01 or at the directory after the last final round:
 
 1. Set `phase: "final-qa"` and `currentRound` to `NN`. Write the handoff and journal
    the transition. Hand over the open reports from the human to
-   `.harness/final/NN/reported-issues.json` ("Issues the human reported").
+   `<plan>/final/NN/reported-issues.json` ("Issues the human reported").
 2. Run the codex review step against this round's diff, writing
-   `.harness/final/NN/codex-review.md`. On the first round of an assessment the
+   `<plan>/final/NN/codex-review.md`. On the first round of an assessment the
    base is the last sprint's `commit`; on later rounds it is the previous round's
    `commit`. (This base is for these three steps only. The commit a later
    assessment's first round re-checks against is the passing round's, which is
    older: the evaluator has to see everything built since.) Then run the
    test-changes step against the same base, writing
-   `.harness/final/NN/test-changes.json`, and `rules.py match`, writing
-   `.harness/final/NN/rules-to-check.json`. If nothing outside `.harness/` changed
+   `<plan>/final/NN/test-changes.json`, and `rules.py match`, writing
+   `<plan>/final/NN/rules-to-check.json`. If nothing outside `.harness/` changed
    since that base — the usual case on an assessment's first round, where every
    diff was already examined in its own sprint — skip all three for this round:
    there is nothing for them to examine.
 3. If `harness.parallelEvaluation` is `true`, run "Parallel evaluation" above for
-   `.harness/final/NN/` and go to step 4. Otherwise spawn a **fresh
+   `<plan>/final/NN/` and go to step 4. Otherwise spawn a **fresh
    `harness-evaluator`** with `config.json`, `spec.md`, the running
-   app, `.harness/final/NN/`, and the path of `reported-issues.json` when step 1
+   app, `<plan>/final/NN/`, and the path of `reported-issues.json` when step 1
    wrote one. On the first round of the run's first assessment it derives
    `SPEC-n` criteria from the spec itself — there is no contract to negotiate,
    which is the point. On the first round of a later assessment, tell it this is
    a **re-check after the spec was amended** and give it the last passing final
    round's `verdict.json` and `commit`, as above. On later rounds of the same
    assessment, tell it this is a **re-check** and give it the previous round's
-   `.harness/final/NN/verdict.json` and `commit`: it reuses those `SPEC-n` ids,
+   `<plan>/final/NN/verdict.json` and `commit`: it reuses those `SPEC-n` ids,
    re-verifies failed and diff-affected criteria, and runs the full test suite as
    the regression check.
 4. Validate the verdict with `validate_verdict.py` as in the sprint loop, with
    `--test-changes`, `--rules` and `--reported` when those files exist, then run
    `rules.py record` and `reported_issues.py record` on it and `backlog.py collect
-   .harness/final/NN`; append to
+   <plan>/final/NN`; append to
    `finalRounds`, copying `verificationMode` into the summary as above and setting
    its `assessment`.
 5. **Pass** → commit. If the human reported a defect while this round ran, reopen
@@ -977,7 +1020,7 @@ For round `NN`, starting at 01 or at the directory after the last final round:
    is written into this round's directory), run "Diagnosing a recurring issue" if
    it applies, then spawn a fresh generator against the
    blocking issues only — with the path of this round's `reported-issues.json`,
-   when there is one — which writes `.harness/final/NN/build-notes.md`; then
+   when there is one — which writes `<plan>/final/NN/build-notes.md`; then
    increment the round and return to step 1.
 6. Stop and ask the human when the rounds of this assessment — since it began, or
    since it last passed — would exceed `harness.maxFinalQaRounds`, or when a blocking issue hits the same recurrence
@@ -987,7 +1030,7 @@ For round `NN`, starting at 01 or at the directory after the last final round:
 
 After every sprint and every final round, regardless of outcome: `state.json`
 updated, `handoff.md` rewritten, journal appended, artifacts committed —
-`.harness/ledger.jsonl` among them, since the hook has been appending to it. A run that crashes must be resumable from those files alone.
+`<plan>/ledger.jsonl` among them, since the hook has been appending to it. A run that crashes must be resumable from those files alone.
 
 ## Report as you go
 

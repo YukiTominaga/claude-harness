@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The cost ledger: .harness/ledger.jsonl — written by code, never by a model.
+"""The cost ledger: the plan's ledger.jsonl — written by code, never by a model.
 
 The recurring judgement this harness exists to support is "is this component
 still worth its cost", and the ledger is the only evidence for it. Three things
@@ -44,6 +44,8 @@ import os
 import sys
 import time
 
+import plan_paths as pp
+
 try:
     import fcntl
 except ImportError:  # Windows: appends are still single write() calls
@@ -58,7 +60,9 @@ TOKEN_FIELDS = (
     ("cacheWrite", "cache_creation_input_tokens"),
     ("cacheRead", "cache_read_input_tokens"),
 )
-LEDGER_NAME = "ledger.jsonl"
+LEDGER_NAME = "ledger.jsonl"  # in the plan directory: each plan has its own cost
+# Set by `report --plan <id>` to read a finished plan's ledger; None is the current plan.
+PLAN = None
 # Claude Code writes an agent's last response to its transcript asynchronously —
 # measured about 100 ms AFTER the SubagentStop hook starts. Summing at once
 # drops the final request from every entry. The hook therefore waits, up to this
@@ -91,8 +95,8 @@ def role_of(agent_type):
     return "other"
 
 
-def harness_dir(project_dir):
-    return os.path.join(project_dir, ".harness")
+def has_run(project_dir):
+    return pp.require_run(project_dir, PLAN) is None
 
 
 def read_json(path):
@@ -101,19 +105,8 @@ def read_json(path):
 
 
 def run_position(project_dir):
-    """(phase, sprint, round) from state.json, each None when unavailable."""
-    try:
-        state = read_json(os.path.join(harness_dir(project_dir), "state.json"))
-    except Exception:  # noqa: BLE001 - an unreadable state must not lose the entry
-        return None, None, None
-    if not isinstance(state, dict):
-        return None, None, None
-
-    def int_or_none(value):
-        return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-    phase = state.get("phase") if isinstance(state.get("phase"), str) else None
-    return phase, int_or_none(state.get("currentSprint")), int_or_none(state.get("currentRound"))
+    """(phase, sprint, round) from the plan's state.json, each None when unavailable."""
+    return pp.run_position(project_dir, PLAN)
 
 
 def parse_ts(value):
@@ -250,7 +243,7 @@ def agent_kind(transcript_path):
 
 def append_entry(project_dir, entry):
     """Append one JSON line. A single O_APPEND write, under a lock where available."""
-    path = os.path.join(harness_dir(project_dir), LEDGER_NAME)
+    path = pp.plan_path(project_dir, LEDGER_NAME, plan=PLAN)
     data = (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
     try:
@@ -273,8 +266,8 @@ def cmd_hook(_args):
         return 0
 
     project_dir = os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or os.getcwd()
-    if not os.path.isfile(os.path.join(harness_dir(project_dir), "state.json")):
-        return 0  # not a harness run; say nothing, write nothing
+    if not has_run(project_dir):
+        return 0  # not a harness run, or no plan yet; say nothing, write nothing
 
     agent_type = event.get("agent_type")
     agent_id = event.get("agent_id")
@@ -324,8 +317,9 @@ def cmd_hook(_args):
 
 def cmd_append(args):
     project_dir = args.project_dir
-    if not os.path.isfile(os.path.join(harness_dir(project_dir), "state.json")):
-        print(f"ledger: {harness_dir(project_dir)}/state.json does not exist", file=sys.stderr)
+    problem = pp.require_run(project_dir, PLAN)
+    if problem:
+        print(f"ledger: {problem}", file=sys.stderr)
         return 1
     phase, sprint, round_ = run_position(project_dir)
     entry = {
@@ -355,7 +349,7 @@ def cmd_append(args):
 
 def load_entries(project_dir):
     """(effective entries, unreadable line count). Last snapshot per agentId wins."""
-    path = os.path.join(harness_dir(project_dir), LEDGER_NAME)
+    path = pp.plan_path(project_dir, LEDGER_NAME, plan=PLAN)
     ordered, by_id, unreadable = [], {}, 0
     if os.path.isfile(path):
         with open(path, "r", encoding="utf-8") as f:
@@ -390,7 +384,7 @@ def load_legacy(project_dir):
     are counted for calls and wall time but kept out of every token total.
     """
     try:
-        state = read_json(os.path.join(harness_dir(project_dir), "state.json"))
+        state = read_json(pp.plan_path(project_dir, "state.json", plan=PLAN))
     except Exception:  # noqa: BLE001
         return []
     legacy = state.get("ledger") if isinstance(state, dict) else None
@@ -537,8 +531,19 @@ def render(report):
 
 
 def cmd_report(args):
-    if not os.path.isdir(harness_dir(args.project_dir)):
-        print(f"ledger: {harness_dir(args.project_dir)} does not exist", file=sys.stderr)
+    if not os.path.isdir(pp.harness_dir(args.project_dir)):
+        print(f"ledger: {pp.harness_dir(args.project_dir)} does not exist", file=sys.stderr)
+        return 1
+    try:
+        pp.plan_rel(args.project_dir, PLAN)
+    except pp.NoPlan as exc:
+        if PLAN is not None:
+            print(f"ledger: {exc}", file=sys.stderr)
+            return 1
+        print("No plan yet, so nothing has been recorded.")
+        return 0
+    except ValueError as exc:
+        print(f"ledger: {exc}", file=sys.stderr)
         return 1
     report = build_report(args.project_dir)
     if args.json:
@@ -565,9 +570,12 @@ def main():
 
     p_report = sub.add_parser("report", help="aggregate the ledger")
     p_report.add_argument("--json", action="store_true")
+    p_report.add_argument("--plan", default=None, help="a finished plan's id, to report its ledger instead of the current plan's")
     p_report.add_argument("--project-dir", default=os.getcwd())
 
     args = parser.parse_args()
+    global PLAN
+    PLAN = getattr(args, "plan", None)
     commands = {"hook": cmd_hook, "append": cmd_append, "report": cmd_report}
     return commands[args.command](args)
 

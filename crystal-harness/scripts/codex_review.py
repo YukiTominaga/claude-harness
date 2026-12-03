@@ -18,7 +18,7 @@ is installed but unauthenticated cannot review anything, and reporting it as
 available would turn a skip into a failed round.
 
 Usage:
-    python3 codex_review.py --out .harness/sprints/03/codex-review.md \
+    python3 codex_review.py --out <plan>/sprints/03/codex-review.md \
         [--base <ref>] [--scope auto|working-tree|branch] \
         [--mode review|adversarial-review] [--cwd <dir>] \
         [--codex-root <dir>] [--timeout 900] [--required]

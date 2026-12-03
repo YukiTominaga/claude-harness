@@ -55,6 +55,17 @@ const REPRO_RESULT = {
   properties: { reproduced: { type: 'boolean' }, evidence: { type: 'string' } },
 }
 
+// The plan directory holds spec.md, state.json and the round directories:
+// <plan>/sprints/NN and <plan>/final/NN. It is two levels above the round.
+const PLAN_DIR = a.planDir || String(a.roundDir).replace(/\/+$/, '').split('/').slice(0, -2).join('/')
+const earlierSpecs = Array.isArray(a.earlierSpecs) ? a.earlierSpecs.filter(Boolean) : []
+const laterPlan = earlierSpecs.length
+  ? `This plan is not the project's first: ${PLAN_DIR}/spec.md says only what this plan adds or changes. ` +
+    `The earlier plans' specs are read-only context and never a source of criteria: ${earlierSpecs.join(', ')}. ` +
+    'Follow "In a plan after the first" in your agent definition' +
+    (a.baseCommit ? ` — this plan started from commit ${a.baseCommit}; a test that passed there and fails now is a blocking issue.` : '.')
+  : ''
+
 const where =
   a.phase === 'sprint'
     ? `sprint ${a.sprint} QA, round ${a.round}`
@@ -73,7 +84,8 @@ function lensPrompt(lens, upstream) {
   return [
     `You are the \`${lens}\` lens of a parallel evaluation: ${where}.`,
     `Load the \`${SKILL}\` skill and follow its common rules and its \`${lens}\` lens section exactly. Your agent definition's standards and the qa-rubric skill apply in full.`,
-    `Round directory: ${a.roundDir}`,
+    `Plan directory: ${PLAN_DIR}   Round directory: ${a.roundDir}`,
+    laterPlan,
     `phase: "${a.phase}"   sprint: ${a.phase === 'sprint' ? a.sprint : 'null'}   round: ${a.round}`,
     `commit: ${a.commit}`,
     `Browser verification is ${browser ? 'ENABLED' : 'DISABLED'} for this run, so the \`${owner}\` lens owns the acceptance criteria${lens === owner ? ' — that is you' : ', not you'}.`,

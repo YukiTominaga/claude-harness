@@ -1,6 +1,6 @@
 ---
 name: sprint-contract
-description: How to draft and how to review a sprint contract — the agreement between generator and evaluator on what a sprint builds, which implementation details are pinned, and how success will be verified in the browser, the API and the datastore. Use when writing .harness/sprints/NN/contract.md or reviewing one.
+description: How to draft and how to review a sprint contract — the agreement between generator and evaluator on what a sprint builds, which implementation details are pinned, and how success will be verified in the browser, the API and the datastore. Use when writing a sprint's contract.md (sprints/NN/contract.md in the current plan's directory) or reviewing one.
 ---
 
 # Sprint contract
@@ -34,7 +34,7 @@ contract detail. "Use a reducer for board state" is not.
 
 ## Template
 
-`.harness/sprints/NN/contract.md`:
+`<plan>/sprints/NN/contract.md`:
 
 ```markdown
 # Sprint NN contract
