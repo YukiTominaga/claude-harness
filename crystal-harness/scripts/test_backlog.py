@@ -234,13 +234,13 @@ def test_decide_and_statuses():
               len(by_id(root)) == 5 and by_id(root)["BL-3"]["status"] == "rejected")
 
         counts = items(root)["counts"]
-        check("counts by status", counts == {"proposed": 1, "approved": 2, "specified": 0, "rejected": 2}, counts)
+        check("counts by status", counts == {"proposed": 1, "held": 0, "approved": 2, "specified": 0, "rejected": 2}, counts)
         only = items(root, "proposed")
         check("--status filters the items and leaves the counts whole", [i["id"] for i in only["items"]] == ["BL-4"] and only["counts"] == counts, only)
 
         text = run(root, "list").stdout
         check("the first line of list stands on its own",
-              text.splitlines()[0] == "5 backlog item(s): 1 waiting for approval, 2 approved and not yet in the spec, 0 in the spec, 2 rejected", text)
+              text.splitlines()[0] == "5 backlog item(s): 1 waiting for approval, 0 approved and held, 2 approved and not yet in the spec, 0 in the spec, 2 rejected", text)
         check("list shows who raised an item, its evidence and what was assumed",
               "BL-2  generator, sprint 2 round 1 — Empty history" in text and "why: spec.md 'Surfaces'" in text
               and "meanwhile: Rendered a one-line" in text and "BL-5  human" in text, text)
@@ -309,6 +309,80 @@ def test_pending_and_specified():
         shutil.rmtree(root, ignore_errors=True)
 
 
+def test_hold_and_record():
+    """Approving is three things: build it, hold it, or write down what the build already does."""
+    root = new_project(STATE)
+    try:
+        out = os.path.join(root, ".harness", "sprints", "03", "backlog-items.json")
+        write(root, ".harness/final/02/proposals/evaluator.json", {"proposals": [
+            {"text": "A refresh discards a running session.", "why": "seen", "built": True},      # BL-1
+            {"text": "A refresh restores a running session.", "why": "seen", "built": False},     # BL-2
+            {"text": "The history is capped at 500 rows.", "why": "seen"},                        # BL-3
+        ]})
+        proc = run(root, "collect", ".harness/final/02")
+        state = by_id(root)
+        check("a proposal carries its proposer's claim about the build",
+              proc.returncode == 0 and (state["BL-1"]["built"], state["BL-2"]["built"], state["BL-3"]["built"]) == (True, False, None), state)
+        text = run(root, "list").stdout
+        check("list shows that claim on an undecided proposal",
+              "the build already does this, its proposer says" in text and "the build does not do this yet" in text
+              and "did not say whether the build already does this" in text, text)
+
+        write(root, ".harness/sprints/02/proposals/generator.json", {"proposals": [{"text": "Bad.", "why": "seen", "built": "yes"}]})
+        proc = run(root, "collect", ".harness/sprints/02")
+        check("built must be a boolean", proc.returncode == 2 and "built must be true, false, or absent" in proc.stdout
+              and len(by_id(root)) == 3, proc.stdout)
+
+        proc = run(root, "decide", "--record", "BL-1", "--hold", "BL-2")
+        state = by_id(root)
+        check("decide records a spec-only approval and a hold",
+              proc.returncode == 0 and (state["BL-1"]["status"], state["BL-1"]["mode"]) == ("approved", "record")
+              and (state["BL-2"]["status"], state["BL-2"]["mode"]) == ("held", None) and "NOTE" not in proc.stdout, (state, proc.stdout))
+        check("one id under two flags is refused", run(root, "decide", "--record", "BL-3", "--hold", "BL-3").returncode == 1
+              and by_id(root)["BL-3"]["status"] == "proposed")
+
+        proc = run(root, "pending", "--sprint", "3", "--out", out)
+        handed = json.load(open(out, encoding="utf-8"))
+        check("a held item is not handed over, and spec-only items need no sprint",
+              [(i["id"], i["mode"]) for i in handed["items"]] == [("BL-1", "record")] and handed["needsSprint"] is False
+              and "needsSprint: false" in proc.stdout.splitlines()[1], (handed, proc.stdout))
+
+        write(root, ".harness/spec.md", "# Timer\n\n## Behaviour and states\nA refresh discards the session.\n\n"
+                                        "## Feature ordering\n1. Timer\n12. Refresh behaviour (BL-1)\n\n## Amendments\n- BL-1 …\n")
+        before = len(lines(root))
+        proc = run(root, "specified", "--file", out)
+        check("a spec-only item that became a feature-ordering entry is refused",
+              proc.returncode == 2 and "BL-1 is a `record` item" in proc.stdout and len(lines(root)) == before, proc.stdout)
+        write(root, ".harness/spec.md", "# Timer\n\n## Behaviour and states\nA refresh discards the session.\n\n"
+                                        "## Feature ordering\n1. Timer\n\n## Amendments\n- BL-1 (evaluator, recorded): refresh …\n")
+        proc = run(root, "specified", "--file", out)
+        state = by_id(root)
+        check("named only outside the feature ordering, it is in the spec — and still known as spec only",
+              proc.returncode == 0 and (state["BL-1"]["status"], state["BL-1"]["mode"]) == ("specified", "record"), (state, proc.stdout))
+        check("list says nothing was built for it", "spec only: the build already does this" in run(root, "list").stdout)
+
+        proc = run(root, "pending", "--sprint", "3", "--out", out)
+        check("with only a held item left, nothing is handed", proc.stdout.startswith("0 backlog item(s)") and not os.path.exists(out), proc.stdout)
+        run(root, "decide", "--approve", "BL-2")
+        proc = run(root, "decide", "--record", "BL-3")
+        check("recording what nobody said is built warns, and still records the human's decision",
+              proc.returncode == 0 and "NOTE  BL-3" in proc.stdout and by_id(root)["BL-3"]["mode"] == "record", proc.stdout)
+        proc = run(root, "pending", "--sprint", "3", "--out", out)
+        handed = json.load(open(out, encoding="utf-8"))
+        check("a held item approved again is handed, and one item to build means a sprint",
+              [(i["id"], i["mode"]) for i in handed["items"]] == [("BL-2", "build"), ("BL-3", "record")]
+              and handed["needsSprint"] is True and "needsSprint: true" in proc.stdout, (handed, proc.stdout))
+        counts = items(root)["counts"]
+        check("counts include held", counts == {"proposed": 0, "held": 0, "approved": 2, "specified": 1, "rejected": 0}, counts)
+
+        # A decision line written before modes existed approved an item to be built.
+        with open(os.path.join(root, ".harness", "backlog.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"kind": "decision", "id": "BL-3", "decision": "approved", "note": None}) + "\n")
+        check("an approval with no mode means build", by_id(root)["BL-3"]["mode"] == "build")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def test_damaged_log():
     root = new_project(STATE)
     try:
@@ -333,6 +407,7 @@ def main():
         test_collect_rejects_malformed_files,
         test_decide_and_statuses,
         test_pending_and_specified,
+        test_hold_and_record,
         test_damaged_log,
     ):
         test()

@@ -377,3 +377,21 @@ designed to need several steps. Claude Code 2.1.330, evaluator effort `high` thr
 - The log is a file of its own, append-only: it is written from another session while a
   build may be rewriting `issues.jsonl`.
 - As with the backlog: scripts tested, prompts not yet run.
+
+## 2026-12-02: approving is not building — the backlog stopped commissioning its own next lap (0.22.0)
+
+- A real run spent about 60% of its tokens and five of its eight hours after the first
+  final assessment had passed: four more sprints and three more assessments, each for
+  backlog items. The cause was one chain with no gap in it: approve → amend → sprint →
+  assess from scratch, and the assessment proposed the next lap's items.
+- Most of an evaluator's proposals describe what the build already does. Giving those a
+  feature-ordering entry cuts a sprint to build what exists. `record` writes the sentence
+  and nothing else; `specified` refuses a `record` id under "Feature ordering".
+- Who says "already built" matters. The proposer's `built` is a claim about its own work,
+  so it is shown to the human and never acted on: build or record is the human's answer.
+  Nothing verifies a recorded item until the next assessment; the user chose that cost.
+- A passed assessment ends the run. The backlog is taken up only at a sprint boundary of a
+  loop still running, or when the human runs build again. `hold` lets proposals be batched.
+- Only the first assessment grades from scratch. Later ones re-check against the round
+  that passed, with the spec's own diff as part of what changed.
+- Scripts tested; the prompts have not been through a real run.

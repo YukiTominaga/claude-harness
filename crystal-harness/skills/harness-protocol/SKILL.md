@@ -363,10 +363,12 @@ spec is silent on something the work had to decide, or contradicts itself.
 `.harness/backlog.jsonl` holds both, kept by `scripts/backlog.py`:
 
 - one line per item (`"kind": "item"`) — its id (`BL-n`), who raised it, its text,
-  and for an agent's proposal the evidence (`why`) and what the agent did meanwhile
-  (`assumption`);
-- one line per human decision (`"kind": "decision"`), approving or rejecting;
-- one line (`"kind": "specified"`) each time the planner wrote items into the spec.
+  and for an agent's proposal the evidence (`why`), what the agent did meanwhile
+  (`assumption`), and whether the build already does what the text says (`built`);
+- one line per human decision (`"kind": "decision"`): `approved` with a `mode` —
+  `build` or `record` — `held`, or `rejected`;
+- one line (`"kind": "specified"`) each time the planner wrote items into the spec,
+  naming which of them were only `recorded`.
 
 `backlog.py list` derives where each item stands; as with issues, nothing stores a
 status:
@@ -374,7 +376,8 @@ status:
 | Status | Meaning |
 | --- | --- |
 | `proposed` | An agent raised it and no human has decided. Nothing happens to it. |
-| `approved` | A human asked for it, or approved an agent's proposal. It is not in `spec.md` yet. |
+| `held` | A human approved it and said not yet. It is handed to nobody until they approve it again. |
+| `approved` | A human asked for it, or approved an agent's proposal. It is not in `spec.md` yet. Its `mode` is `build` (the product has to change) or `record` (the build already does it; the spec is brought up to date and nothing is built). |
 | `specified` | The planner wrote it into `spec.md`, which names it by id. The sprint loop and the final assessment own it from here. |
 | `rejected` | A human said no, or withdrew an item of their own. |
 
@@ -389,13 +392,26 @@ How an item gets in, by who raised it:
   reaches the spec only if a human approves it** in `/crystal-harness:backlog`: an
   agent that could add to its own spec would be setting its own target.
 
-How an approved item reaches the product: before each sprint is contracted, and
-when a final assessment passes, `backlog.py pending` writes the approved items to
-`sprints/NN/backlog-items.json`; the planner amends `spec.md` from it, adding
-feature-ordering entries that name each item's id; `backlog.py specified` checks
-that every id is in the spec before recording it. The next sprints are then cut
-from the feature ordering as always, and the final assessment grades the spec as
-it now stands. The spec stays the one statement of what the product is — a
+**Approving an item and writing it into the spec are two steps, at two times.**
+The human approves whenever they like. The spec is amended only at a sprint
+boundary of a run still in its sprint loop, or when `/crystal-harness:build` is
+run on a run that is `done`. A final assessment that passes ends the run; it
+never takes the backlog up and goes back to sprints on its own, because a final
+round is where most proposals are made and each assessment would otherwise
+commission the next.
+
+How an approved item reaches the product: `backlog.py pending` writes the approved
+items — never a held one — to `sprints/NN/backlog-items.json`, each with its
+`mode`, and `needsSprint`: whether any of them is to be built. The planner amends
+`spec.md` from it. A `build` item becomes feature-ordering entries that name its
+id; a `record` item is written into the sections it belongs in and under
+`## Amendments`, and gets no feature-ordering entry, so no sprint is cut for it
+and no assessment is run because of it. `backlog.py specified` checks that every
+id is in the spec, and that no `record` id is under "Feature ordering", before
+recording them. The next sprints are then cut from the feature ordering as
+always, and the final assessment grades the spec as it now stands — as a
+re-check against the last final round that passed, when there is one, rather
+than from scratch. The spec stays the one statement of what the product is — a
 requirement that lived only in a contract would never be assessed.
 
 The sprint under way is never changed: a contract cannot move once it is accepted.

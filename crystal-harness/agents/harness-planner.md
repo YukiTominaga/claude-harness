@@ -131,6 +131,20 @@ Read `.harness/spec.md` and the items. For an item an agent proposed, `why` is
 what it saw and `assumption` is what it did meanwhile; the assumption is a fact
 about the current build, not a decision you have to keep.
 
+Every item has a `mode`, and it decides how much you write:
+
+- **`build`** — the product has to change. Follow all three steps below.
+- **`record`** — the human looked at the proposal and decided the build already
+  does this; the spec only has to say so. Follow steps 1 and 3 and **skip step 2:
+  add no feature-ordering entry and do not name the item's id anywhere under
+  "Feature ordering"**. Every entry there is something a sprint will be cut to
+  build, and this is already built. Write what the item's `text` says and what
+  `why` and `assumption` show the build doing — nothing the build would have to
+  change to meet. If you cannot write the item without asking for new behaviour,
+  write the part that is already true and say so in your report; do not turn it
+  into a feature. A script rejects a `record` item whose id appears under
+  "Feature ordering".
+
 For each item:
 
 1. **Write it into the sections it belongs in** — a new surface under "Surfaces",
@@ -146,7 +160,9 @@ For each item:
    anything else not yet built"), not by moving it.
 3. **Record it under `## Amendments`**, a section you add at the end of the spec
    the first time: one line per item — the id, who raised it, its text, and the
-   feature-ordering entries it became.
+   feature-ordering entries it became. For a `record` item, say `recorded —
+   already built` in place of the entries, and name the sections you wrote it
+   into.
 
 Scope is the difference from first-time planning. There you expand an idea
 aggressively. Here you expand **only as far as the item needs to be buildable and

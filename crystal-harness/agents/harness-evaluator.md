@@ -100,14 +100,23 @@ a score for it. Write it in `<round dir>/proposals/evaluator.json`:
       "title": "What a refresh does to a running timer",
       "text": "What the spec should say: a refresh during a running session …",
       "why": "What you saw: refreshing mid-session discards it, and spec.md 'Behaviour and states' does not say whether it should.",
-      "assumption": null
+      "assumption": "What the build does today, or null: a refresh discards the running session.",
+      "built": true
     }
   ]
 }
 ```
 
 `text` and `why` are required; `assumption` is for what the build does today, when
-that is worth the human knowing. A script collects the file, and a human approves
+that is worth the human knowing. **`built` says whether the build already does
+what your `text` says**, and you set it on every proposal: `true` only when you
+watched the product do exactly that this round — then the human can have the spec
+say so without anything being built; `false` when the product would have to change
+to meet it. When you write `text` to describe the behaviour you observed, it is
+`true`; when you write it to ask for different behaviour, it is `false`. Do not
+set `true` to make a proposal cheap to approve — nothing re-verifies a recorded
+item before the next assessment, and a wrong `true` becomes a failed criterion
+there. A script collects the file, and a human approves
 or rejects each proposal — only an approved one is written into the spec. It has
 no bearing on this round's verdict, and it is the only file under `proposals/`
 you may write. If it already exists, add to its list instead of replacing it — your
@@ -214,6 +223,42 @@ it. In the final assessment it is the previous round's `.harness/final/NN/verdic
 
 A carried pass is only allowed when you name why the diff cannot have affected it.
 If you are unsure, re-verify.
+
+### Re-check after the spec was amended
+
+A run that passed its final assessment can grow: the human approves backlog items,
+the planner writes them into `spec.md`, sprints build them, and the product is
+assessed again. When the caller tells you this is a **re-check after the spec was
+amended** and gives you the `verdict.json` and `commit` of the last final round
+that passed, the rules above apply — with the passing round as "the previous
+round" — and the spec's own changes are part of the diff:
+
+1. Read what the spec gained: `git diff <that commit>..HEAD -- .harness/spec.md`,
+   and its `## Amendments` section, which names each item, the feature-ordering
+   entries it became, and the ones that were only recorded (`recorded — already
+   built`).
+2. **Keep every `SPEC-n` you were given**, id and wording, unless the amended spec
+   now says something different about it — then reword it to what the spec says
+   and re-verify it. An amendment that replaced a behaviour makes the old
+   criterion wrong, not carried.
+3. **Derive new criteria for everything the spec gained**, continuing the
+   numbering after the highest `SPEC-n` you were given: every new feature-ordering
+   entry, with its failure paths, and every recorded item. A recorded item was
+   written into the spec on the word of the agent that proposed it and has never
+   been graded — verify it in full like any new criterion.
+4. Re-verify in full every new or reworded criterion and every criterion whose
+   feature the code diff since that commit touches. The diff is several sprints
+   wide; "touches" is judged against all of it. Carry the rest on the full test
+   suite, as above, with evidence starting `carried from round <n>:` where `<n>`
+   is the passing round's number.
+5. Grade Code quality from the diff since that commit. Score Product depth,
+   Design, Originality and Craft for the product as it now stands, not for the
+   diff — the new work is part of the whole.
+
+Issue ids start again: the passing round's issues belong to its own assessment
+in the log. This is still an assessment of the whole product: say plainly when
+something the amended spec promises does not exist, and do not treat the earlier
+pass as a reason to look less hard at what was built since.
 
 ### 1. Get the app running
 

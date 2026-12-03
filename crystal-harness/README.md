@@ -128,6 +128,21 @@ on a run that is `done` no longer looks at the backlog alone. If you have report
 a defect since, it reopens the assessment that passed — one fix and one re-check,
 no new sprint. See "[Issues you report](#issues-you-report)".
 
+**0.22.0 cut the cost of growing a spec, and nothing in an existing run needs
+migrating.** Three things behave differently after the update:
+
+- **A final assessment that passes ends the run.** It no longer takes approved
+  backlog items straight back into new sprints and a new assessment. They wait
+  until you run `/crystal-harness:build` again.
+- **Approving a proposal is no longer one answer.** `/crystal-harness:backlog`
+  asks whether to build it, hold it, or only record it — write what the build
+  already does into the spec, with no sprint and no evaluation. An approval
+  recorded before the update means build, as it did then.
+- **Only a run's first assessment grades from scratch.** An assessment after
+  backlog sprints starts as a re-check against the final round that passed.
+
+See "[The backlog](#the-backlog)".
+
 ## Quickstart
 
 ```
@@ -461,11 +476,12 @@ reaching for a cheaper model.
 Per sprint:
 
 1. **Backlog.** Before the sprint is contracted, a script hands over the backlog
-   items you have approved that are not in the spec yet. Usually there are none,
-   and the sprint goes straight to its contract. Otherwise a fresh planner writes
-   them into `spec.md` as new feature-ordering entries, a script checks that the
-   spec names every one, and the run carries on without stopping for another
-   approval. An item approved while a sprint is under way waits for this step;
+   items you have approved that are not in the spec yet — never one you held.
+   Usually there are none, and the sprint goes straight to its contract. Otherwise
+   a fresh planner writes them into `spec.md` — an item to build as new
+   feature-ordering entries, an item to record without one — a script checks
+   that the spec names every one, and the run carries on without stopping for
+   another approval. An item approved while a sprint is under way waits for this step;
    that sprint's contract does not change. See "The backlog".
 2. **Contract.** A fresh generator cuts the next sprint from the spec's feature
    ordering and writes `contract.md`: scope, out-of-scope, **pinned interfaces** (the
@@ -511,11 +527,13 @@ Per sprint:
     against `spec.md` with `SPEC-n` criteria it derives itself. Every final round
     is handed your open reports as well. Fail → a build round
     against the blocking issues, then re-assess, for at most `maxFinalQaRounds`
-    rounds (default 5) before the run stops and asks you. Pass → the backlog is
-    checked first: if items were approved meanwhile, the spec grows, the run goes
-    back to step 1 for new sprints, and the product is then assessed again — a new
-    assessment, with its own round count. **The run is not done until an
-    assessment passes with nothing approved left to build.** A run that is `done`
+    rounds (default 5) before the run stops and asks you. Pass → **the run is
+    done.** It does not look at the backlog and does not go back to sprints on
+    its own: proposals the final rounds left wait for you, and so do items you
+    approved meanwhile. Run `/crystal-harness:build` again when you want them
+    taken up — items to build get new sprints and the product is then assessed
+    again, as a re-check against the round that passed; items to record are
+    written into the spec and nothing else happens. A run that is `done`
     and has an open report from you does not go back to sprints: the next
     `/crystal-harness:build` reopens the assessment that passed, for one fix and
     one re-check.
@@ -746,9 +764,29 @@ An item gets in one of two ways:
   it. `backlog.py collect` records the file after a contract is accepted and after
   every validated verdict.
 
-**A proposal reaches the spec only if you approve it.** `/crystal-harness:backlog`
-with no argument shows each one with its evidence, waits, and records exactly
-what you decide; one you leave undecided stays waiting. An agent that can add to
+**A proposal reaches the spec only if you approve it — and approving is not one
+answer.** `/crystal-harness:backlog` with no argument shows each one with its
+evidence and its proposer's claim about whether the build already does it, waits,
+and records exactly what you decide; one you leave undecided stays waiting.
+
+| Answer | Meaning | What the next `/crystal-harness:build` does |
+| --- | --- | --- |
+| **build** | the product has to change | writes it into the spec and builds it in a sprint; a run that was done is then re-checked |
+| **hold** | wanted, but not yet | nothing, until you answer *build* for it |
+| **record** | what the build does today is right; the spec should say so | one planner call writes it into the spec. No sprint, no contract, no evaluation |
+| **reject** | not wanted | nothing |
+
+Most of what an evaluator proposes is of the third kind: the spec is silent on a
+case, the build made a reasonable call, and all that is missing is the sentence.
+Before 0.22.0 approving such a proposal cost what a feature costs — an amendment,
+a contracted and graded sprint, and a whole new assessment — and that assessment
+proposed the next one's work. *Record* costs one planner call. Nothing verifies a
+recorded item at the time: it rests on what its proposer observed, and it is
+graded, like everything else in the spec, by the next assessment that runs for
+any other reason. So the choice between build and record is yours and never the
+proposer's: its `built` is a claim about its own work, and the command warns when
+you record an item nobody said was built. *Hold* is how several proposals become
+one sprint and one assessment instead of one each. An agent that can add to
 its own spec is setting its own target, which is the same reason the generator
 cannot write the verdict. The orchestrator recommends nothing and approves
 nothing, and the guard keeps both agents out of the log.
@@ -757,7 +795,7 @@ nothing, and the guard keeps both agents out of the log.
 it, and a run prints its first line when it ends:
 
 ```
-4 backlog item(s): 1 waiting for approval, 1 approved and not yet in the spec, 1 in the spec, 1 rejected
+5 backlog item(s): 1 waiting for approval, 1 approved and held, 1 approved and not yet in the spec, 1 in the spec, 1 rejected
 ```
 
 As with issues, nothing stores a status. The file is an append-only log of items,
@@ -765,19 +803,27 @@ decisions and what the planner wrote in, and the status is derived from it:
 
 - **`proposed`** — an agent raised it and no human has decided. Nothing happens
   to it.
+- **`held`** — you approved it and said not yet. It is handed to nobody until
+  you approve it again.
 - **`approved`** — you asked for it, or approved an agent's proposal. It is not
-  in `spec.md` yet.
+  in `spec.md` yet. Its mode is `build` or `record`.
 - **`specified`** — the planner wrote it into `spec.md`, which names it by its id
   (`BL-3`). The sprint loop and the final assessment own it from here; a decision
   can no longer remove it, and changing it is a new item.
 - **`rejected`** — you said no, or withdrew an item of your own.
 
-**An approved item reaches the product through the spec, at a sprint boundary.**
-Before each sprint is contracted, and when a final assessment passes,
-`backlog.py pending` writes the approved items to `sprints/NN/backlog-items.json`,
+**An approved item reaches the product through the spec, at a sprint boundary —
+and approving it and writing it in are two steps.** You approve whenever you
+like. The spec is amended before each sprint of a run still in its sprint loop
+is contracted, and when you run `/crystal-harness:build` on a run that is done;
+never by a final assessment on its own.
+`backlog.py pending` writes the approved items to `sprints/NN/backlog-items.json`
+with each one's mode and whether any of them needs a sprint,
 and a fresh planner — given the spec and that file — amends `spec.md`: the item's
-behaviour and failure paths in the sections they belong in, and new
-feature-ordering entries that end with its id. Existing entries are never
+behaviour and failure paths in the sections they belong in, and, for an item to
+build, new feature-ordering entries that end with its id. An item to record gets
+no entry — every entry is something a sprint is cut to build — and
+`backlog.py specified` refuses one that has it. Existing entries are never
 renumbered, because sprints already built are known by those numbers, and an item
 is expanded only as far as it needs to be buildable and gradeable: every line
 changed in a spec that is already built is a line the final assessment will hold
@@ -802,10 +848,15 @@ Two things this does not do, on purpose:
 **A run that is `done` is not closed.** `done` means a final assessment passed,
 not that nothing is left to build. Add an item and run `/crystal-harness:build`
 again: it writes the item into the spec, runs new sprints, and assesses the whole
-product again — a new assessment, whose evaluator derives its criteria from the
-spec as it now stands and is not given the earlier verdict. `maxFinalQaRounds`
+product again — a new assessment. Its first round is a **re-check against the
+final round that passed**, not a first evaluation: the evaluator keeps that
+round's `SPEC-n`, derives new ones for what the spec gained, verifies in full
+whatever the diff or an amendment touches, and carries the rest on the test
+suite. Grading a product that already passed from nothing costs as much as the
+first assessment and finds what the diff already says. `maxFinalQaRounds`
 counts the rounds of that assessment only, and its issues are a scope of their
-own in the issue log (`final-2/B-1`). With nothing approved — and no defect you
+own in the issue log (`final-2/B-1`). If every approved item is one to record,
+the same command writes them into the spec and stops — no sprint, no assessment. With nothing approved — and no defect you
 reported still open, see "Issues you report" — the same command says the run is
 finished and does not re-run an assessment that already passed.
 `/crystal-harness:plan` is no longer the way back in: it refuses to re-plan a run
@@ -896,8 +947,9 @@ Two things about when a report is picked up:
   product against the verdict that passed, in the same assessment and with the
   same `SPEC-n` ids. If the re-check fails, the usual fix and re-assess rounds
   follow, and `maxFinalQaRounds` counts the rounds since the assessment began or
-  last passed. If approved backlog items are waiting too, the run goes back to
-  sprints as it would anyway, and the report is handed to the first of them.
+  last passed. If approved backlog items to build are waiting too, the run goes
+  back to sprints as it would anyway, and the report is handed to the first of
+  them.
 
 ### Diagnosing a recurring issue
 
@@ -1129,8 +1181,9 @@ the planner would have.
 **4. The final assessment — keep it longest.** It is the only check graded against
 criteria the generator never helped write. Its cost is one evaluator pass per run
 when the first round passes; each round that fails adds a fix and a re-assessment,
-up to `maxFinalQaRounds`. A run whose spec grew from the backlog pays for it again
-after its new sprints. A defect reported after the run is done does not: it costs
+up to `maxFinalQaRounds`. A run whose spec grew from the backlog pays for a
+re-check after its new sprints — not for a second assessment from scratch, and
+not at all when the items were only recorded. A defect reported after the run is done does not: it costs
 a fix and a re-check round of the assessment that already passed.
 
 **A caveat on all of this: n = 1.** One spec, one run, one model. Re-run this kind of
@@ -1336,7 +1389,7 @@ fails again, a rule with no trigger or a trigger that
 matches everything being refused, and the matcher — including a rule's own keyword
 in `.harness/rules.json` not triggering that rule the moment it is added.
 
-**60 cases over the backlog**: an item the human adds being approved by being
+**74 cases over the backlog**: an item the human adds being approved by being
 asked for, its text taken from a file and recorded as written — quotes, backticks
 and `$(…)` included — the same request reworded only in case or spacing adding
 nothing, an agent's proposal waiting for a human and stamped with who raised it,

@@ -155,8 +155,8 @@ the test suite directly" steps, except that you do not run the test suite — th
 - **If you own the criteria** (no browser in this run): verify every criterion you
   can reach through the API, the datastore and the running app, exactly as the
   `qa-rubric` headless procedure says; mark the ones that genuinely need a rendered
-  interface `not_verified` with `browserOnly: true`. In a final assessment's first
-  round you derive the `SPEC-n` criteria yourself from the spec, as the evaluator
+  interface `not_verified` with `browserOnly: true`. In the first round of a
+  run's first final assessment you derive the `SPEC-n` criteria yourself from the spec, as the evaluator
   does.
 - **If you do not own the criteria** (the `screen` lens does): you still probe the
   whole API surface and file what you find as issues, with `criterionId: null`.
@@ -190,7 +190,7 @@ round's `screenshots/` directory as usual.
 ## `code` lens — the one graded by reading
 
 Follow the evaluator's "Grade Code quality" step: read the round's diff (the whole
-tree in a final assessment's first round), apply the anchors, and treat
+tree in the first round of a run's first final assessment), apply the anchors, and treat
 `codex-review.md`, if present, as claims to confirm against the code. Set
 `codexReview` to `confirmed`, `present` or `absent` as the evaluator's rules say.
 
@@ -214,6 +214,15 @@ graded, the evaluator's "Re-check rounds" rules apply to your slice:
   <n>:` — but only if your prompt says the suite ran and passed **and** the tests
   were not weakened. If either is not so, carry nothing and re-verify everything.
 - `code`: grade from the diff since the previous commit.
+
+When the prompt says the re-check is **after the spec was amended**, the previous
+round is the last final round that passed, in an earlier assessment, and the
+evaluator's "Re-check after the spec was amended" applies as well. If you own the
+criteria: keep the `SPEC-n` you were given, reword and re-verify any the amended
+spec changed, derive new ones for everything the spec gained since that commit —
+recorded items included — and verify those in full. Every lens judges "the diff"
+as everything since that commit, which is several sprints wide. Do not reuse that
+round's issue ids.
 
 ## Reproducing a blocking issue
 
