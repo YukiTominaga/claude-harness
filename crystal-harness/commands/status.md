@@ -41,7 +41,8 @@ three dashes and a `browser` row with three fours are not comparable, and a read
 must not be able to mistake one for the other. If `finalRounds` has more than one
 `assessment` — the run went back to sprints for backlog items and was assessed
 again — group the final rows by assessment and say so: the scores of two
-assessments are graded against two different specs. Say in one line whether the sequence
+assessments are graded against two different specs, and every assessment after
+the first begins as a re-check against the round that passed before it. Say in one line whether the sequence
 is improving, plateauing, or regressing — that is the signal for whether another
 round is worth its cost. If the modes differ across rows, say that too, because a
 trend across mixed modes is not a trend.
@@ -134,12 +135,14 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/backlog.py" list
 
 It lists what the product should also do that was found after the spec was
 written — requirements the human added and gaps agents proposed — and where each
-stands: waiting for approval, approved and not yet in the spec, in the spec, or
-rejected. If anything is waiting for approval, say that nothing happens to it
+stands: waiting for approval, approved and held, approved and not yet in the spec
+(to be built, or spec only), in the spec, or rejected. If anything is waiting for approval, say that nothing happens to it
 until the human decides, with `/crystal-harness:backlog`. If anything is approved
 and not yet in the spec, say when it goes in: before the next sprint is
-contracted, or — if `phase` is `done` — the next time `/crystal-harness:build`
-runs.
+contracted, or — if `phase` is `done` or a final assessment is under way — the
+next time `/crystal-harness:build` is run after the run is done. A final
+assessment never takes the backlog up on its own. If anything is held, say that
+it stays out of every build until the human approves it again.
 
 ## Next action
 

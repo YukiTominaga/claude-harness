@@ -19,13 +19,21 @@ them toward the one place that makes them real — `spec.md`:
   `proposals/evaluator-<lens>.json`) and records each as *proposed*. An agent
   that could add to its own spec would be setting its own target, so a
   proposal goes nowhere until a human approves it.
-- `decide` records the human's approval or rejection.
+- `decide` records the human's decision, and approving is not one thing. An
+  item can be approved to be **built** (`--approve`), approved and **held**
+  (`--hold`: wanted, but not in the next build), or approved to be **recorded**
+  (`--record`: the build already does this, and the spec should say so). Only
+  the first costs a sprint; the last costs one planner call and nothing else.
 - `pending` writes the approved items that are not in the spec yet to
-  `<sprint dir>/backlog-items.json`, before that sprint is contracted. The
-  planner amends `spec.md` from that file.
+  `<sprint dir>/backlog-items.json`, before that sprint is contracted, each
+  with its `mode` (`build` or `record`), and says whether any of them needs a
+  sprint. Held items are not handed. The planner amends `spec.md` from that
+  file.
 - `specified` checks that the amended `spec.md` names every one of those items
-  by id, and only then records them as in the spec. From there an item is the
-  sprint loop's and the final assessment's, like anything else the spec says.
+  by id — and that no `record` item became a feature-ordering entry, which
+  would cut a sprint for something already built — and only then records them
+  as in the spec. From there an item is the sprint loop's and the final
+  assessment's, like anything else the spec says.
 - `list` says where every item stands. Nothing stores a status; it is derived
   from the log, so it cannot go stale.
 
@@ -36,7 +44,7 @@ Usage:
     backlog.py add --text "Export a session history as CSV"
     backlog.py collect .harness/sprints/03
     backlog.py list [--status proposed] [--json]
-    backlog.py decide --approve BL-2 BL-5 --reject BL-3 [--note "…"]
+    backlog.py decide --approve BL-2 --record BL-5 --hold BL-6 --reject BL-3 [--note "…"]
     backlog.py pending --sprint 4 --out .harness/sprints/04/backlog-items.json
     backlog.py specified --file .harness/sprints/04/backlog-items.json
 """
@@ -57,12 +65,14 @@ except ImportError:  # Windows: appends are still single write() calls
 BACKLOG = os.path.join(".harness", "backlog.jsonl")
 SPEC = os.path.join(".harness", "spec.md")
 ITEM_ID = re.compile(r"^BL-[0-9]+$")
-STATUS_ORDER = ("proposed", "approved", "specified", "rejected")
+STATUS_ORDER = ("proposed", "held", "approved", "specified", "rejected")
+DECISIONS = ("approved", "held", "rejected")
+MODES = ("build", "record")
 # Who may leave proposals in a round directory, by file name. A lens evaluator
 # of a parallel evaluation writes its own file, so two lenses never share one.
 PROPOSAL_FILE = re.compile(r"^(generator|evaluator(?:-[a-z0-9]+)?)\.json$")
 MAX_TEXT = 4000
-ENTRY_FIELDS = ("title", "text", "why", "assumption")
+ENTRY_FIELDS = ("title", "text", "why", "assumption", "built")
 
 
 def now_iso():
@@ -161,8 +171,12 @@ def backlog_state(project_dir):
     """One record per item, with the status the log supports.
 
     - `proposed`: an agent raised it and no human has decided.
+    - `held`: a human approved it and said not yet. Nothing hands it to the
+      planner until a later decision approves it.
     - `approved`: a human asked for it, or approved an agent's proposal, and it
-      is not in `spec.md` yet.
+      is not in `spec.md` yet. Its `mode` says what approving meant: `build`
+      (the product has to change — a sprint) or `record` (the build already
+      does it — the spec is brought up to date and nothing is built).
     - `specified`: the planner has written it into `spec.md`.
     - `rejected`: a human said no — or withdrew an item of their own.
 
@@ -172,7 +186,7 @@ def backlog_state(project_dir):
     items, decisions, specified = load_log(project_dir)
     last_decision = {}
     for d in decisions:
-        if d.get("decision") in ("approved", "rejected"):
+        if d.get("decision") in DECISIONS:
             last_decision[d["id"]] = d
     in_spec = {}
     for s in specified:
@@ -191,10 +205,17 @@ def backlog_state(project_dir):
             status = "approved" if item.get("source") == "human" else "proposed"
         record = {key: item.get(key) for key in ("id", "ts", "source", "lens", "title", "text", "why",
                                                  "assumption", "phase", "sprint", "round", "file")}
+        record["built"] = item.get("built") if isinstance(item.get("built"), bool) else None
         record["status"] = status
+        # What approving meant. A line written before 0.22.0 has no mode: it was
+        # approved to be built, which is all approval could mean then.
+        mode = decision.get("mode") if decision and decision.get("decision") == "approved" else None
+        record["mode"] = (mode if mode in MODES else "build") if status in ("approved", "specified") else None
         record["decidedAt"] = decision.get("ts") if decision else None
         record["note"] = decision.get("note") if decision else None
         record["specifiedBeforeSprint"] = in_spec[item_id].get("sprint") if item_id in in_spec else None
+        if item_id in in_spec and isinstance(in_spec[item_id].get("recorded"), list):
+            record["mode"] = "record" if item_id in in_spec[item_id]["recorded"] else "build"
         record["fingerprint"] = item.get("fingerprint") or fingerprint(item.get("text") or "")
         records.append(record)
     return records
@@ -280,7 +301,8 @@ def cmd_add(args):
         "phase": phase, "sprint": sprint, "round": round_, "fingerprint": mark,
     }
     append_lines(project_dir, [entry])
-    print(f"{entry['id']} recorded and approved. It goes into spec.md before the next sprint is contracted.")
+    print(f"{entry['id']} recorded and approved. It goes into spec.md before the next sprint is contracted — "
+          "or, if the run is done, when /crystal-harness:build is next run.")
     return 0
 
 
@@ -328,11 +350,18 @@ def read_proposals(path):
         assumption = raw.get("assumption")
         if assumption is not None and clean_text(assumption) is None:
             problems.append(f"{where}.assumption must be a non-empty string, or null")
+        # Whether the build already does what `text` says. It is the proposer's
+        # claim, shown to the human — who alone decides that nothing needs building.
+        built = raw.get("built")
+        if built is not None and not isinstance(built, bool):
+            problems.append(f"{where}.built must be true, false, or absent: whether the build already "
+                            "does what `text` says")
         if text is not None and why is not None:
             entries.append({
                 "title": clean_text(title, 200) if title is not None else None,
                 "text": text, "why": why,
                 "assumption": clean_text(assumption) if assumption is not None else None,
+                "built": built,
             })
     return ([], problems) if problems else (entries, [])
 
@@ -407,11 +436,14 @@ def cmd_list(args):
         return 0
     # The first line stands on its own: it is what a run prints when it ends.
     print(f"{len(records)} backlog item(s): {counts['proposed']} waiting for approval, "
+          f"{counts['held']} approved and held, "
           f"{counts['approved']} approved and not yet in the spec, {counts['specified']} in the spec, "
           f"{counts['rejected']} rejected")
     headings = {
         "proposed": "Waiting for approval — an agent proposed it; nothing happens until a human decides",
-        "approved": "Approved — goes into spec.md before the next sprint is contracted",
+        "held": "Held — approved, but not handed to any build until a human approves it again",
+        "approved": "Approved — goes into spec.md before the next sprint is contracted, or at the next "
+                    "/crystal-harness:build of a run that is done",
         "specified": "In the spec — the sprint loop and the final assessment own it from here",
         "rejected": "Rejected",
     }
@@ -422,11 +454,17 @@ def cmd_list(args):
         print(f"\n{headings[status]}")
         for r in group:
             print(f"  {r['id']}  {raised_where(r)}" + (f" — {r['title']}" if r["title"] else ""))
+            if r["mode"] == "record":
+                print("     spec only: the build already does this; nothing is built for it")
             print(f"     {r['text']}")
             if r["why"]:
                 print(f"     why: {r['why']}")
             if r["assumption"]:
                 print(f"     meanwhile: {r['assumption']}")
+            if status in ("proposed", "held") and r["source"] != "human":
+                print("     the build already does this, its proposer says" if r["built"] is True
+                      else "     the build does not do this yet, its proposer says" if r["built"] is False
+                      else "     its proposer did not say whether the build already does this")
             if status == "specified" and r["specifiedBeforeSprint"] is not None:
                 print(f"     written into spec.md before sprint {r['specifiedBeforeSprint']}")
             if status == "rejected" and r["note"]:
@@ -442,15 +480,19 @@ def cmd_decide(args):
     problem = require_run(project_dir)
     if problem:
         return fail(problem)
-    approve, reject = list(args.approve or []), list(args.reject or [])
-    if not approve and not reject:
-        return fail("name at least one item with --approve or --reject")
-    both = sorted(set(approve) & set(reject))
-    if both:
-        return fail(f"{', '.join(both)} named under both --approve and --reject")
+    groups = (("--approve", list(args.approve or []), "approved", "build"),
+              ("--record", list(args.record or []), "approved", "record"),
+              ("--hold", list(args.hold or []), "held", None),
+              ("--reject", list(args.reject or []), "rejected", None))
+    named = [item_id for _, ids, _, _ in groups for item_id in ids]
+    if not named:
+        return fail("name at least one item with --approve, --record, --hold or --reject")
+    twice = sorted({i for i in named if named.count(i) > 1})
+    if twice:
+        return fail(f"{', '.join(twice)} named more than once — an item gets one decision")
     records = {r["id"]: r for r in backlog_state(project_dir)}
     errors = []
-    for item_id in approve + reject:
+    for item_id in named:
         if item_id not in records:
             errors.append(f"{item_id} is not in the backlog")
         elif records[item_id]["status"] == "specified":
@@ -464,11 +506,25 @@ def cmd_decide(args):
     if error:
         return fail(error)
     note = clean_text(raw_note) if raw_note is not None else None
-    lines = [{"kind": "decision", "ts": now_iso(), "id": item_id, "decision": decision, "note": note}
-             for decision, ids in (("approved", approve), ("rejected", reject)) for item_id in ids]
+    lines = []
+    for _, ids, decision, mode in groups:
+        for item_id in ids:
+            line = {"kind": "decision", "ts": now_iso(), "id": item_id, "decision": decision, "note": note}
+            if mode is not None:
+                line["mode"] = mode
+            lines.append(line)
     append_lines(project_dir, lines)
     for line in lines:
-        print(f"{line['id']} {line['decision']}")
+        said = {"build": "approved — to be built", "record": "approved — spec only, nothing is built"}.get(
+            line.get("mode"), line["decision"])
+        print(f"{line['id']} {said}")
+        # Recording is safe only for what exists. Nothing re-verifies a recorded
+        # item before the next assessment, so the human should hear when the
+        # proposer never said the build does it.
+        if line.get("mode") == "record" and records[line["id"]]["built"] is not True:
+            print(f"NOTE  {line['id']}: nobody has said the build already does this. Recorded items are written "
+                  "into spec.md and not built or checked; if the product does not do it, the next assessment "
+                  "fails on it. Use --approve to have it built.")
     return 0
 
 
@@ -482,9 +538,11 @@ def cmd_pending(args):
     if problem:
         return fail(problem)
     items = [
-        {key: r[key] for key in ("id", "source", "title", "text", "why", "assumption")} | {"raised": raised_where(r)}
+        {key: r[key] for key in ("id", "mode", "source", "title", "text", "why", "assumption")}
+        | {"raised": raised_where(r)}
         for r in backlog_state(project_dir) if r["status"] == "approved"
     ]
+    needs_sprint = any(i["mode"] == "build" for i in items)
     if not items:
         if os.path.exists(args.out):
             os.remove(args.out)  # never leave an earlier list to be read as this one
@@ -492,11 +550,31 @@ def cmd_pending(args):
         return 0
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as f:
-        json.dump({"sprint": args.sprint, "items": items}, f, indent=2, ensure_ascii=False)
+        json.dump({"sprint": args.sprint, "needsSprint": needs_sprint, "items": items}, f, indent=2,
+                  ensure_ascii=False)
         f.write("\n")
     print(f"{len(items)} backlog item(s) to add to the spec before sprint {args.sprint}: "
-          f"{', '.join(i['id'] for i in items)}")
+          + ", ".join(f"{i['id']} ({i['mode']})" for i in items))
+    # The second line is the one the caller branches on.
+    print("needsSprint: true — at least one item has to be built." if needs_sprint else
+          "needsSprint: false — every item is spec only: amend the spec and build nothing for them.")
     return 0
+
+
+def feature_ordering(spec):
+    """The text under the spec's "Feature ordering" heading, up to the next heading of its level or above."""
+    lines = spec.splitlines()
+    for start, line in enumerate(lines):
+        match = re.match(r"^(#{1,6})\s+feature ordering\b", line.strip(), re.IGNORECASE)
+        if match:
+            level = len(match.group(1))
+            body = []
+            for following in lines[start + 1:]:
+                if re.match(rf"^#{{1,{level}}}\s", following.strip()):
+                    break
+                body.append(following)
+            return "\n".join(body)
+    return ""
 
 
 def cmd_specified(args):
@@ -508,6 +586,7 @@ def cmd_specified(args):
     try:
         handed = read_json(args.file)
         ids = [i["id"] for i in handed["items"]]
+        record_ids = [i["id"] for i in handed["items"] if i.get("mode") == "record"]
         sprint = handed.get("sprint")
     except Exception as exc:  # noqa: BLE001
         return fail(f"could not read {args.file}: {exc}")
@@ -525,7 +604,18 @@ def cmd_specified(args):
     if missing:
         for item_id in missing:
             print(f"{item_id} is not named anywhere in {SPEC}. Every handed item must be written into the "
-                  "spec and named by its id in the feature-ordering item that covers it.")
+                  "spec and named by its id — a `build` item in the feature-ordering entry that covers it, "
+                  "a `record` item in its Amendments line.")
+        return 2
+    # A `record` item is something the build already does. A feature-ordering
+    # entry for it would have a sprint cut to build what exists.
+    ordering = feature_ordering(spec)
+    ordered = [i for i in record_ids if re.search(rf"\b{re.escape(i)}\b", ordering)]
+    if ordered:
+        for item_id in ordered:
+            print(f"{item_id} is a `record` item and is named under \"Feature ordering\" in {SPEC}. The build "
+                  "already does it: write it into the sections it belongs in and under Amendments, and add no "
+                  "feature-ordering entry for it.")
         return 2
     records = {r["id"]: r for r in backlog_state(project_dir)}
     fresh = [i for i in ids if records.get(i, {}).get("status") != "specified"]
@@ -533,7 +623,8 @@ def cmd_specified(args):
     if unknown:
         return fail(f"{', '.join(unknown)} not in the backlog")
     if fresh:
-        append_lines(project_dir, [{"kind": "specified", "ts": now_iso(), "ids": fresh, "sprint": sprint}])
+        append_lines(project_dir, [{"kind": "specified", "ts": now_iso(), "ids": fresh, "sprint": sprint,
+                                    "recorded": [i for i in fresh if i in record_ids]}])
     print(f"{len(fresh)} backlog item(s) recorded as in the spec: {', '.join(fresh) if fresh else 'none new'}")
     return 0
 
@@ -554,7 +645,10 @@ def main():
     p.add_argument("--json", action="store_true")
     p.add_argument("--project-dir", default=os.getcwd())
     p = sub.add_parser("decide", help="record the human's decision on items")
-    p.add_argument("--approve", nargs="*", default=[])
+    p.add_argument("--approve", nargs="*", default=[], help="approve to be built: a sprint builds it")
+    p.add_argument("--record", nargs="*", default=[],
+                   help="approve as spec only: the build already does it, the spec is amended, nothing is built")
+    p.add_argument("--hold", nargs="*", default=[], help="approve but keep out of every build until approved again")
     p.add_argument("--reject", nargs="*", default=[])
     p.add_argument("--note", default=None)
     p.add_argument("--note-file", default=None, help="a file holding the human's reason, verbatim")

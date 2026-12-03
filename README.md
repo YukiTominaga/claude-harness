@@ -115,10 +115,11 @@ flowchart LR
 ```
 
 The whole run: a contract is negotiated before each sprint's build, the loop above
-runs per sprint, and a final assessment over the whole spec ends the run — unless
-approved backlog items are waiting, in which case the spec grows and the run goes
-back to sprints. A defect you report after the run is done reopens the assessment
-that passed, without a sprint:
+runs per sprint, and a final assessment over the whole spec ends the run. Backlog
+items you approved meanwhile wait: running `/crystal-harness:build` again grows
+the spec and goes back to sprints for the ones to build, and only writes the spec
+for the ones the build already does. A defect you report after the run is done
+reopens the assessment that passed, without a sprint:
 
 ```mermaid
 flowchart LR
@@ -133,8 +134,8 @@ flowchart LR
     loop -- "pass, next sprint" --> g1
     loop -- "feature ordering done" --> final["final assessment<br/>evaluator derives SPEC-n from spec.md"]
     final -- "fail → fix blocking issues,<br/>re-assess" --> final
-    final -- "pass, approved backlog items:<br/>planner amends" --> spec
-    final -- "pass, nothing<br/>approved waiting" --> done(["phase: done"])
+    final -- "pass" --> done(["phase: done"])
+    done -- "human runs build again,<br/>approved backlog items:<br/>planner amends" --> spec
     done -- "human reports a defect:<br/>one fix, one re-check" --> final
 ```
 
@@ -148,9 +149,12 @@ A third is the **backlog**, for what the spec did not cover: a requirement you a
 with `/crystal-harness:backlog` during a run or after it is done, or a gap in the
 spec that an agent proposes while building or grading. An agent's proposal reaches
 the spec only if you approve it — an agent that could add to its own spec would be
-setting its own target. The planner writes approved items into `spec.md` at a
+setting its own target. Approving is one of three answers: build it, hold it for
+later, or only record what the build already does — which costs one planner call
+and no sprint. The planner writes approved items into `spec.md` at a
 sprint boundary, `backlog.py` checks that the spec names each one, and later
-sprints build them before the product is assessed again. The sprint under way is
+sprints build the ones to build before the product is re-checked against the
+assessment that passed. The sprint under way is
 never changed.
 
 A fourth is for **defects you find yourself** by using the product, reported with

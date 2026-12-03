@@ -149,16 +149,22 @@ the gap down in `<round dir>/proposals/generator.json`:
       "title": "Empty state for the history view",
       "text": "What the spec should say: with no sessions, the history view shows …",
       "why": "What you saw: spec.md 'Surfaces' describes the list, and nothing says what an empty one shows.",
-      "assumption": "What you did meanwhile, or null: rendered a one-line 'No sessions yet'."
+      "assumption": "What you did meanwhile, or null: rendered a one-line 'No sessions yet'.",
+      "built": true
     }
   ]
 }
 ```
 
 `text` and `why` are required — a proposal with no evidence is a wish, and the
-human deciding on it has to be able to see what you saw. A script collects the
+human deciding on it has to be able to see what you saw. `built` says whether the
+build already does what `text` says: `true` only when `text` describes exactly the
+call you made and committed (your `assumption`), `false` when it asks for more
+than you built. The human uses it to choose between having the spec record what
+exists and having a sprint build something; a wrong `true` is a failed criterion
+at the next assessment. A script collects the
 file and a human approves or rejects each proposal; only an approved one is ever
-written into the spec, and a later sprint builds it. Do not build a proposal in
+written into the spec — as a record of what you built, or as work for a later sprint. Do not build a proposal in
 the hope it is approved, and do not repeat one you can see in the spec's
 "Amendments". That file is the only one under `proposals/` you may write. If it
 already exists, add to its list instead of replacing it — an earlier phase of this

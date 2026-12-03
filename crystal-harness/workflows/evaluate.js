@@ -62,7 +62,10 @@ const where =
 const recheck = a.recheck && a.recheck.previousCommit
   ? `This is a RE-CHECK. The previous round graded commit ${a.recheck.previousCommit}` +
     (a.recheck.previousRoundDir ? `, and its verdict.json is in ${a.recheck.previousRoundDir}` : ', and its verdict.json is still in the round directory') +
-    `. Follow "Re-check rounds" in the skill.`
+    `. Follow "Re-check rounds" in the skill.` +
+    (a.recheck.specAmended
+      ? ' This is a re-check AFTER THE SPEC WAS AMENDED: that round is the last final round that passed, in an earlier assessment, and spec.md has gained items since. Follow "Re-check after the spec was amended" in your agent definition as well.'
+      : '')
   : 'This is the first evaluation of this round: grade your slice in full.'
 
 function lensPrompt(lens, upstream) {
