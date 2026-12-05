@@ -96,6 +96,12 @@ The `harness` block, with these defaults, is part of what you show:
 }
 ```
 
+`harness.issueLoop` is not part of what you show or write unless the human asks
+for it: only `/crystal-harness:loop` reads it, every key in it is optional, and
+that command works without the block. Its keys are `labelPrefix` (default
+`"harness"`), `repo` (`"owner/name"`; default: the `origin` remote) and
+`baseBranch` (default: the repository's default branch).
+
 `parallelEvaluation` defaults to `false`: a round is graded by one evaluator. Set
 to `true`, each round is graded by one evaluator per lens — `tests`, `api`, `code`,
 and `screen` when `browserVerification` is on — run by the plugin's `evaluate`
@@ -195,6 +201,9 @@ Report each of these as a checked line, and do not paper over a failure:
   without reviewing anything. Exit 0 means each round gets an independent review;
   exit 3 means the plugin is absent, unauthenticated or broken, which is fine on
   `"auto"` — print the reason in one line and move on. Do not install anything.
+- **issue loop** — nothing to check here. If the human says they will use
+  `/crystal-harness:loop`, say one line: it starts each plan from the base
+  branch, so the branch that holds `.harness/` has to be merged there first.
 - **install command** — do not run it; just confirm the tool exists on PATH
   (`node`, `python3`, `uv`, whichever the config needs).
 

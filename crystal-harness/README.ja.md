@@ -161,6 +161,12 @@ issue の記録、コスト台帳をそれぞれ持ちます。アップデー�
 
 詳しくは「[plan: 開発の単位](#plan-開発の単位)」を参照してください。
 
+**0.24.0 で `/crystal-harness:loop` を追加しました。移行が必要なものはありません。**
+あなたが `harness:approved` のラベルを付けた GitHub issue を1件ずつ、専用ブランチ上の plan として
+ビルドし、最後に draft の pull request を開きます。実行しないプロジェクトでは何も変わりません。
+GitHub CLI が必要です。`config.json` の `harness.issueLoop` は任意です。詳しくは
+「[issue ループ](#issue-ループ)」を参照してください。
+
 ## クイックスタート
 
 ```
@@ -182,6 +188,7 @@ issue の記録、コスト台帳をそれぞれ持ちます。アップデー�
 /crystal-harness:rules                 # 戻ってきた欠陥を、承認済みのプロジェクトルールにする
 /crystal-harness:backlog [text]        # 仕様が扱っていないことを追加する、またはエージェントの提案を判断する
 /crystal-harness:issue [text]          # 壊れているものを報告する、または自分の報告のその後を見る
+/crystal-harness:loop [interval|once|stop]  # 承認ラベルを付けた GitHub issue を、1件ごとに plan 1つと draft の pull request 1本にする
 ```
 
 plan が `done` になったあとの次の機能は、もう一度 `/crystal-harness:plan <アイデア>` で始めます。
@@ -474,7 +481,12 @@ hook は少しだけ待つ必要もあります。Claude Code がエージェン
     "reproduceBlockingIssues": true,  // 並列評価のときだけ: blocking issue を1件ずつ再現させる
     "maxRevisionsPerSprint": 5,
     "maxAcceptanceCriteria": 20,      // スプリント contract あたりの上限。validate_contract.py が強制
-    "maxFinalQaRounds": 5
+    "maxFinalQaRounds": 5,
+    "issueLoop": {                    // 任意。読むのは /crystal-harness:loop だけ
+      "labelPrefix": "harness",       // ラベルは <prefix>:approved、:in-progress、:review、:blocked
+      "repo": null,                   // "owner/name"。null → origin リモートから読む
+      "baseBranch": null              // null → リポジトリのデフォルトブランチ
+    }
   }
 }
 ```
@@ -980,6 +992,79 @@ issue や backlog と同じく、状態はどこにも保存しません。記�
   その final assessment が始まってから、または最後に pass してからのラウンドを数える。承認済みで、
   作る backlog の項目も待っている場合、run はどのみちスプリントに戻り、報告はその最初のスプリントに渡される。
 
+### issue ループ
+
+`/crystal-harness:loop` は、プロジェクトの GitHub issue が求めるものを作ります。あなたがラベルを付けた
+issue が1件ずつ、専用のブランチ上の独立した plan になり、final assessment が pass すると draft の
+pull request になります。
+
+```
+/crystal-harness:loop            # 自己ペース: 今1回実行し、各回が次の実行時刻を決める
+/crystal-harness:loop 30m        # 今1回実行し、以後30分ごとに実行
+/crystal-harness:loop once       # 1回だけ実行し、何も予約しない
+/crystal-harness:loop stop       # 予約を取り消す
+```
+
+繰り返しは Claude Code の `/loop` そのものが担います。このコマンドはラベルを確認したあと、あなたが
+指定した間隔と、繰り返す対象としての `/crystal-harness:loop once` を `/loop` に渡します。そのため、
+間隔の書き方、丸め方、間隔を省いたときの自己ペース、止め方は `/loop` のものがそのまま当てはまります。
+予約はセッションが続いている間だけ有効で、各回はセッションがアイドルのときにだけ始まり、定期的な予約は
+30日で失効します。`/loop` が使えない環境(定期タスクが無効、`claude -p`)では、1回だけ実行してその旨を
+伝えます。自前のスケジューラから呼ぶ場合も `/crystal-harness:loop once` を使います。
+
+**ラベルが承認です。** plan の仕様は通常、あなたが読むまで待ちます。ここでは承認がもっと手前で1回だけ
+行われます。issue に `harness:approved` を付けることが「これを作れ」という意味になり、そこから作った
+plan は2度目の停止なしにビルドされます。仕様の未解決の問いと、planner がそれぞれに置いた仮定は plan の
+journal に記録され、pull request は最初に仕様を読むよう案内します。使われるのは、ループが issue を
+取り上げた時点のタイトルと説明だけです。その後の編集とコメントは読みません。
+
+ループの現在地は GitHub 上のラベルで保持します。あるブランチからは、別のブランチで何が起きたかが
+分からないからです。
+
+| ラベル | 付ける人 | 意味 |
+| --- | --- | --- |
+| `harness:approved` | あなた。ループにはこれを付ける手段がない | この issue を作る |
+| `harness:in-progress` | ループ | 取り上げ済み。`harness/issue-<n>` で plan をビルド中 |
+| `harness:review` | ループ | plan が pass し、draft の pull request が開いている |
+| `harness:blocked` | ループ | ループはここで止まり、あなたを待っている |
+
+1回の実行は `scripts/issue_loop.py next` に何をするかを尋ね、その1つだけを行います。
+
+| 返答 | 理由 | その回にすること |
+| --- | --- | --- |
+| `take` | 承認済みの issue が待っていて、進行中のものがない | base からブランチを切り、issue から plan を始め、ビルドし、draft の pull request を開く |
+| `resume` | 進行中の issue がある | そのブランチで plan を続ける |
+| `wait` | draft の pull request が開いていて、まだマージされていない | 何もしない |
+| `idle` | 承認済みのものがない | 何もしない |
+| `stop` | issue が blocked、または pull request がマージされずに閉じられた | ループを終える |
+
+次の3点は意図した設計です。
+
+- **1件ずつ進め、次はあなたのマージを待ちます。** plan は前の plan の上に作られ、`plans.json` も
+  コミットされます。マージされていないブランチが2本あると、どちらも同じ plan 番号を名乗ることになります。
+  そのためループの速度はあなたのマージの速度で決まります。ループがマージすることも、pull request を
+  ready にすることもありません。
+- **blocked になるとループは終わります。** plan が停止ルールで止まると、issue に `harness:blocked` が付き、
+  理由がコメントされ、ブランチはそのまま push され、ほかの issue は取り上げられません。そのブランチを
+  チェックアウトして `/crystal-harness:build` を実行し、ブロックを解除してください。そのあと
+  `harness:blocked` を外して `harness:in-progress` を付け直すと、次の `/crystal-harness:loop` が
+  その issue を仕上げて pull request を開きます。マージせずに閉じた pull request も、同じように
+  その issue を blocked にします。
+- **オーケストレーターは `gh` を呼びません。** ラベル、コメント、pull request はすべてスクリプトを通ります。
+  スクリプトは `gh api` だけで GitHub とやり取りし、状態が許さない操作を拒否します。誰も承認していない
+  issue、完了していない plan や別の issue から始めた plan の pull request、plan のアイデアとしては
+  長すぎる issue(切り詰めることはしません)がそれに当たります。
+
+必要なものは、認証済みの GitHub CLI と、`.harness/` をすでに含み、進行中の plan がない base ブランチです。
+`/crystal-harness:init` はプロジェクトを作業ブランチに置くので、先にそれをマージしてください。
+pull request をマージする前に何かを変えたいときは、そのブランチをチェックアウトして
+`/crystal-harness:issue` か `/crystal-harness:backlog` を使い、`/crystal-harness:build` を実行します。
+その plan は普通の plan です。
+
+強制されていない点: リポジトリで issue にラベルを付けられる人なら誰でも承認できます。あなた自身の
+GitHub トークンで動くものもそこに含まれます。ループ自身のコマンドはこのラベルを付けられませんが、
+ほかのツールが付けるのを止めるものはありません。
+
 ### 再発した issue の診断
 
 デフォルトはオフ(`diagnoseRecurringIssues: false`)です。ループはもともと、2回目の修正に入る
@@ -1268,7 +1353,7 @@ verdict が、同じビルドに対して1体の evaluator が返すものと変
 crystal-harness/
 ├── .claude-plugin/plugin.json
 ├── agents/{harness-planner, harness-generator, harness-evaluator, harness-investigator}.md
-├── commands/{init,plan,build,qa,resume,status,rules,backlog,issue}.md
+├── commands/{init,plan,build,qa,resume,status,rules,backlog,issue,loop}.md
 ├── skills/
 │   ├── harness-protocol/SKILL.md        # .harness/ の約束事、2つの JSON Schema、handoff テンプレート、台帳
 │   ├── evaluation-lenses/SKILL.md       # 4つの観点、観点ごとの verdict ファイル、issue の再現
@@ -1291,6 +1376,7 @@ crystal-harness/
 │   ├── returned_files.py                # 差し戻されたファイル: SubagentStop での保存、place、notes-path
 │   ├── rules.py                         # issue の記録、各 issue のその後、スプリントに渡す既知の issue、ルールの候補、承認済みルール、diff が当たるルールの判定
 │   ├── backlog.py                       # 仕様にまだ書かれていないこと: 人間が追加した項目、エージェントが残した提案、人間の判断、planner に渡す一覧、spec.md が各項目を名指ししているかの確認
+│   ├── issue_loop.py                    # issue ループから見た GitHub(`gh api` 経由): その回にすること、承認済み issue の取り上げ、draft の pull request、blocked、ラベル
 │   ├── reported_issues.py               # 人間が報告した欠陥: 本人の言葉のままの報告、ラウンドに渡す open の報告、各 verdict の判定、取り下げ、各報告の現在の状態
 │   ├── validate_verdict.py              # verdict.json のスキーマ + モードごとに pass が意味してよいこと
 │   ├── validate_contract.py             # contract.md の基準数の上限、スコープの大きさ、ID の整合性、既知の issue の扱いの明記
@@ -1309,6 +1395,7 @@ crystal-harness/
 │   ├── test_backlog.py
 │   ├── test_plans.py
 │   ├── test_reported_issues.py
+│   ├── test_issue_loop.py
 │   ├── test_returned_files.py
 │   └── test_subagent_filenames.py
 ├── .mcp.json                            # Playwright MCP
@@ -1334,6 +1421,7 @@ python3 crystal-harness/scripts/test_rules.py
 python3 crystal-harness/scripts/test_backlog.py
 python3 crystal-harness/scripts/test_plans.py
 python3 crystal-harness/scripts/test_reported_issues.py
+python3 crystal-harness/scripts/test_issue_loop.py
 python3 crystal-harness/scripts/test_returned_files.py
 python3 crystal-harness/scripts/test_subagent_filenames.py
 ```
@@ -1437,6 +1525,16 @@ backlog・報告・issue の記録・コスト台帳が現在の plan のディ�
 判定された報告は open に戻ること、存在しない報告への結果があれば何も記録しないこと、resolved の報告は
 取り下げられないこと、取り下げは後の verdict が何と言おうと覆らないこと、resolved または withdrawn に
 なった欠陥をもう一度報告すると新しい報告になること、壊れた記録の行を読み飛ばすこと。
+
+**issue ループに 67 ケース**: 偽の `gh` を相手にするので GitHub は不要。承認済みの issue のうち最も古い
+1件だけを取り上げること、進行中の issue があるとき、draft の pull request が開いているとき、blocked の
+issue があるときは何も取り上げないこと、マージされた pull request がループを先へ進め、閉じられた
+pull request がその issue を blocked にすること、誰も承認していない issue、閉じた issue、pull request、
+plan のアイデアとしては長すぎる issue をすべて拒否し、そのとき何も書かずラベルも変えないこと、
+issue の文面が一字一句そのままアイデアのファイルに届くこと、pull request を開くのは、完了していて、
+pass した final のラウンドがあり、その issue から始めた plan に対してだけで、draft として1回だけで
+あること、承認ラベルを付けるコードがどこにもないこと、GitHub や `gh` の失敗が判断としてではなく
+文として返ること。
 
 **コスト台帳に 51 ケース**: 最後の1リクエストではなく全リクエストを合計すること、hook の開始後に
 transcript へ届いた最後の応答も数えること、ストリームで複数行に

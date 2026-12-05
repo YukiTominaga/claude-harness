@@ -164,6 +164,12 @@ after the update:
 
 See "[Plans: the unit of development](#plans-the-unit-of-development)".
 
+**0.24.0 adds `/crystal-harness:loop`. Nothing to migrate.** It builds GitHub
+issues you label `harness:approved`, one at a time, each as a plan on its own
+branch with a draft pull request at the end. Nothing changes for a project that
+does not run it. It needs the GitHub CLI; `harness.issueLoop` in `config.json`
+is optional. See "[The issue loop](#the-issue-loop)".
+
 ## Quickstart
 
 ```
@@ -185,6 +191,7 @@ At any point:
 /crystal-harness:rules                 # turn defects that came back into approved project rules
 /crystal-harness:backlog [text]        # add something the spec does not cover, or decide on what agents proposed
 /crystal-harness:issue [text]          # report something that is broken, or see what became of your reports
+/crystal-harness:loop [interval|once|stop]  # build the GitHub issues you labelled approved, one plan and one draft pull request each
 ```
 
 After a plan is `done`, the next feature is started with
@@ -494,7 +501,12 @@ from `hooks/hooks.json` (python3 is assumed to be present).
     "reproduceBlockingIssues": true,  // parallel evaluation only: re-try each blocking issue
     "maxRevisionsPerSprint": 5,
     "maxAcceptanceCriteria": 20,      // cap per sprint contract, enforced by validate_contract.py
-    "maxFinalQaRounds": 5
+    "maxFinalQaRounds": 5,
+    "issueLoop": {                    // optional; only /crystal-harness:loop reads it
+      "labelPrefix": "harness",       // the labels are <prefix>:approved, :in-progress, :review, :blocked
+      "repo": null,                   // "owner/name"; null → read from the origin remote
+      "baseBranch": null              // null → the repository's default branch
+    }
   }
 }
 ```
@@ -1028,6 +1040,86 @@ Two things about when a report is picked up:
   back to sprints as it would anyway, and the report is handed to the first of
   them.
 
+### The issue loop
+
+`/crystal-harness:loop` builds what the project's GitHub issues ask for: each
+issue you label becomes a plan of its own, on a branch of its own, and a draft
+pull request once its final assessment has passed.
+
+```
+/crystal-harness:loop            # at its own pace: one turn now, each turn schedules the next
+/crystal-harness:loop 30m        # one turn now, then one every 30 minutes
+/crystal-harness:loop once       # one turn, nothing scheduled
+/crystal-harness:loop stop       # cancel the schedule
+```
+
+The repetition is Claude Code's own `/loop`: the command checks the labels, then
+hands `/loop` the interval you gave and `/crystal-harness:loop once` as the thing
+to repeat. So the interval forms, the rounding, the self-pacing without an
+interval, and the ways to stop are `/loop`'s, unchanged — the schedule lives only
+as long as the session, a turn fires only while the session is idle, and a
+recurring schedule expires after 30 days. Where `/loop` is not available
+(scheduled tasks turned off, `claude -p`), the command runs one turn and says so;
+`/crystal-harness:loop once` is also what you would call from a scheduler of your
+own.
+
+**The label is the approval.** A plan's spec normally waits for you to read it.
+Here you approve earlier and once: putting `harness:approved` on an issue says
+"build this", and the plan made from it is built without a second stop. The spec's
+open questions, and the assumption the planner made for each, are in the plan's
+journal and the pull request points you at the spec first. Only the issue's title
+and description as they stand when the loop takes it are used; later edits and
+comments are not read.
+
+Where the loop stands is kept on GitHub, in labels, because a branch cannot know
+what happened on another branch:
+
+| Label | Who sets it | Means |
+| --- | --- | --- |
+| `harness:approved` | you — the loop has no way to add it | build this issue |
+| `harness:in-progress` | the loop | taken; its plan is being built on `harness/issue-<n>` |
+| `harness:review` | the loop | the plan passed; a draft pull request is open |
+| `harness:blocked` | the loop | the loop stopped here and waits for you |
+
+One turn asks `scripts/issue_loop.py next` what to do, and does that one thing:
+
+| It says | Because | The turn |
+| --- | --- | --- |
+| `take` | an approved issue is waiting and nothing is in flight | branches from the base, starts a plan from the issue, builds it, opens the draft pull request |
+| `resume` | an issue is in progress | goes on with its plan, on its branch |
+| `wait` | a draft pull request is open and not merged | does nothing |
+| `idle` | nothing is approved | does nothing |
+| `stop` | an issue is blocked, or its pull request was closed unmerged | ends the loop |
+
+Three properties are deliberate:
+
+- **One issue at a time, and the next waits for your merge.** A plan builds on the
+  plans before it, and `plans.json` is committed; two unmerged branches would each
+  claim the same plan number. So the loop's pace is your merge pace — it never
+  merges and never marks a pull request ready.
+- **A block ends the loop.** When a plan stops on a stopping rule, the issue gets
+  `harness:blocked` with the reason as a comment, the branch is pushed as it is,
+  and nothing else is taken. Check the branch out and run `/crystal-harness:build`
+  to clear the block; then remove `harness:blocked` and put `harness:in-progress`
+  back, and the next `/crystal-harness:loop` finishes the issue and opens its pull
+  request. A pull request you close without merging blocks its issue the same way.
+- **The orchestrator never calls `gh`.** Every label, comment and pull request
+  goes through the script, which talks to GitHub with `gh api` only and refuses
+  what the state does not allow: an issue nobody approved, a pull request for a
+  plan that is not done or was started from another issue, an issue too long to
+  be a plan's idea (it is never cut to fit).
+
+It needs the GitHub CLI, authenticated, and a base branch that already holds
+`.harness/` with no plan under way — `/crystal-harness:init` puts a project on a
+work branch, so merge that first. To have something changed before you merge a
+pull request, check its branch out and use `/crystal-harness:issue` or
+`/crystal-harness:backlog`, then `/crystal-harness:build`: the plan is an ordinary
+plan.
+
+What is not enforced: anyone who may label issues in the repository can approve
+one, and that includes whatever acts with your own GitHub token. The loop's own
+commands cannot add the label; nothing stops another tool from doing so.
+
 ### Diagnosing a recurring issue
 
 Off by default (`diagnoseRecurringIssues: false`). The loop already tells a
@@ -1327,7 +1419,7 @@ memory, a grader that is not the author — should not.
 crystal-harness/
 ├── .claude-plugin/plugin.json
 ├── agents/{harness-planner, harness-generator, harness-evaluator, harness-investigator}.md
-├── commands/{init,plan,build,qa,resume,status,rules,backlog,issue}.md
+├── commands/{init,plan,build,qa,resume,status,rules,backlog,issue,loop}.md
 ├── skills/
 │   ├── harness-protocol/SKILL.md        # .harness/ contract, both JSON Schemas, handoff template, ledger
 │   ├── evaluation-lenses/SKILL.md       # the four lenses, the lens verdict file, reproducing an issue
@@ -1350,6 +1442,7 @@ crystal-harness/
 │   ├── returned_files.py                # a file an agent handed back: SubagentStop capture, place, notes-path
 │   ├── rules.py                         # issue log, what became of each issue, the known issues a sprint is handed, rule candidates, approved rules, which rules a diff triggers
 │   ├── backlog.py                       # what the spec does not say yet: items the human added, proposals agents left, the human's decisions, what the planner is handed, the check that spec.md names each item
+│   ├── issue_loop.py                    # the issue loop's view of GitHub, through `gh api`: what a turn does, claiming an approved issue, the draft pull request, blocking, the labels
 │   ├── reported_issues.py               # defects the human reported: the report in their words, the open ones a round is handed, what each verdict found, withdrawals, where every report stands
 │   ├── validate_verdict.py              # verdict.json schema + what a pass may mean per mode
 │   ├── validate_contract.py             # contract.md criterion cap, scope size, id integrity, every known issue taken or left
@@ -1368,6 +1461,7 @@ crystal-harness/
 │   ├── test_backlog.py
 │   ├── test_plans.py
 │   ├── test_reported_issues.py
+│   ├── test_issue_loop.py
 │   ├── test_returned_files.py
 │   └── test_subagent_filenames.py
 ├── .mcp.json                            # Playwright MCP
@@ -1393,6 +1487,7 @@ python3 crystal-harness/scripts/test_rules.py
 python3 crystal-harness/scripts/test_backlog.py
 python3 crystal-harness/scripts/test_plans.py
 python3 crystal-harness/scripts/test_reported_issues.py
+python3 crystal-harness/scripts/test_issue_loop.py
 python3 crystal-harness/scripts/test_returned_files.py
 python3 crystal-harness/scripts/test_subagent_filenames.py
 ```
@@ -1480,6 +1575,17 @@ every agent a write into a finished plan or into `plans.json`; an unreadable
 `plans.json` letting nobody write into any plan; and a run started before 0.23.0
 working unchanged, and movable into `plans/01-…` — unchanged — only once it is
 `done`.
+
+**67 cases over the issue loop**, against a fake `gh`, so no GitHub is needed: the
+oldest approved issue being taken and no other; nothing being taken while an
+issue is in progress, while a draft pull request is open, or while an issue is
+blocked; a merged pull request freeing the loop and a closed one blocking its
+issue; an issue nobody approved, a closed one, a pull request and one too long
+for a plan's idea all being refused with nothing written or relabelled; the
+issue's text reaching the idea file character for character; a pull request
+being opened, as a draft, only for a plan that is done, has a passing final
+round and was started from that issue, and not twice; no code path adding the
+approved label; and GitHub or `gh` failing as a sentence, not a decision.
 
 **74 cases over the backlog**: an item the human adds being approved by being
 asked for, its text taken from a file and recorded as written — quotes, backticks

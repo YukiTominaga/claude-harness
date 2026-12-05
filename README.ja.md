@@ -22,6 +22,12 @@ evaluator が動いているアプリを実際に操作して合否を判定し�
 始めます。plan ごとに `.harness/plans/NN-<slug>/` があり、その plan の仕様、スプリント、final
 assessment、backlog、issue の記録、コストがそこにまとまります。
 
+`/crystal-harness:loop` は、plan を GitHub issue から始めます。あなたが `harness:approved` のラベルを
+付けた issue が1件ずつ、専用ブランチ上の plan としてビルドされ、draft の pull request になって
+戻ってきます。繰り返しは Claude Code の `/loop` に任せるので、間隔指定でも自己ペースでも動きます。ラベルが、
+通常は仕様が待つ承認の代わりになります。次の issue は前の pull request をあなたがマージしてから
+取り上げ、plan が blocked になるとループは終わります。
+
 インストール方法、設定、採点ルーブリック、検証モード、再開手順、モデルの進化に合わせて
 外していく部品といった詳細は [`crystal-harness/README.ja.md`](crystal-harness/README.ja.md)(英語版は [`README.md`](crystal-harness/README.md))
 にあります。このページは全体の見取り図です。

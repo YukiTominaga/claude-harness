@@ -23,6 +23,13 @@ running `/crystal-harness:plan <idea>` again in the same repository. Each plan h
 its own `.harness/plans/NN-<slug>/`, which holds that plan's spec, sprints, final
 assessment, backlog, issue logs and cost.
 
+`/crystal-harness:loop` starts plans from GitHub issues instead: each issue you
+label `harness:approved` is built as a plan on its own branch and comes back as a
+draft pull request, one at a time, repeated by Claude Code's own `/loop`, on an interval or
+at its own pace. The label is the approval the spec otherwise waits for; the next
+issue is taken once you have merged the one before, and a blocked plan ends the
+loop.
+
 Full documentation — install options, configuration, the rubric, verification
 modes, resuming, and what to strip as models improve — is in
 [`crystal-harness/README.md`](crystal-harness/README.md). This page is the map.
