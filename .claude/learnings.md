@@ -422,13 +422,17 @@ designed to need several steps. Claude Code 2.1.330, evaluator effort `high` thr
 
 ## 2026-12-05: the issue loop went parallel — a worktree and a session per issue (0.25.0)
 
-- **`claude --bg` needs the directory trusted interactively, per path.** Tried on 2.1.337 in a
-  hand-made worktree, in a worktree under the repository, and in the repository itself: each
-  answered `Workspace not trusted. Run claude in <path> once and accept the trust prompt`. A loop
-  that makes a new worktree per issue cannot accept a prompt per issue, so workers are
-  `claude -p "/crystal-harness:loop work <n>"`, which needs no trust and ran a plugin command in
-  a hand-made worktree here (`/crystal-harness:status`, exit 0). `--bg` cannot be combined with
-  `-p`. Agent teams do not exist in `-p`, so `teamBuild` is off inside a worker.
+- **Workers are `claude -p`, by choice, not because `--bg` cannot work.** `claude --bg` answered
+  `Workspace not trusted` here in a hand-made worktree, in one under the repository and in the
+  repository itself (2.1.337) — but this container's repository root had never been accepted, and
+  that was the cause. I first read it as "trust is per path, so per worktree"; the permissions
+  doc says otherwise: trust is keyed on the git repository root, and "in a worktree, it uses the
+  main checkout's root". So one acceptance in the main checkout covers every worktree. `--bg`
+  after that acceptance is untested here. The human kept `-p` (asked 2026-12-05): an unattended
+  loop is better served by a refusal that ends in a block than by a session waiting on "Needs
+  input", and a process exit is a certain end signal. `-p` shows no trust dialog and ran a plugin
+  command in a hand-made worktree (`/crystal-harness:status`, exit 0). `--bg` cannot be combined
+  with `-p`. Agent teams do not exist in `-p`, so `teamBuild` is off inside a worker.
 - `-p` starts in manual mode: anything that would prompt is refused. The worker's permission
   mode is therefore a required setting with no default — the human's decision, in the config.
 - GitHub's issue dependencies are plain REST: `GET issues/{n}/dependencies/blocked_by` returns
