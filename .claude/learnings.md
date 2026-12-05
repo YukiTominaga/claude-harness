@@ -395,3 +395,27 @@ designed to need several steps. Claude Code 2.1.330, evaluator effort `high` thr
 - Only the first assessment grades from scratch. Later ones re-check against the round
   that passed, with the spec's own diff as part of what changed.
 - Scripts tested; the prompts have not been through a real run.
+
+## 2026-12-05: the issue loop — GitHub issues in, one plan and one draft pull request each (0.24.0)
+
+- The loop's state lives in GitHub labels, not in `.harness/`. A branch cannot know what
+  happened on another branch, and the loop's whole job is to move between branches; a log
+  committed on `harness/issue-3` says nothing to a turn that starts from `main`.
+- The human chose: the label is the spec's approval (no second stop), one issue = one plan,
+  one draft pull request per issue, the next issue waits for the merge, a block ends the loop.
+  Waiting for the merge is what keeps `plans.json` from forking: two unmerged branches would
+  both append plan NN and both set `current`.
+- Approval moved from "read the spec" to "label the issue", so what was approved is the
+  issue's text at the moment it is taken. Later edits and comments are not read, and a turn
+  that crashed between claiming and planning blocks instead of fetching the text again.
+- REST has no "body last edited at", so an edit between the label and the claim cannot be
+  detected. Not solved; the claim comment says which text was used.
+- The orchestrator never calls `gh`; `issue_loop.py` does, with `gh api` only (porcelain and
+  GraphQL are refused in some environments), and has no path that adds the approved label.
+  That is the plugin's own commands only — the label itself is as protected as the
+  repository's triage permission, no more.
+- Repetition is handed to the built-in `/loop` skill (`<interval> /crystal-harness:loop once`) rather
+  than rebuilt on `CronCreate`/`ScheduleWakeup`: the docs say `/loop` re-runs a skill each iteration
+  and that `ScheduleWakeup` belongs to its self-paced mode. Whether a plugin command can call
+  `ScheduleWakeup` on its own is not documented, so the command does not depend on it.
+- Scripts tested against a fake `gh`; the command, and the hand-off to `/loop`, have not been through a real run.
