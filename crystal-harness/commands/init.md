@@ -97,10 +97,13 @@ The `harness` block, with these defaults, is part of what you show:
 ```
 
 `harness.issueLoop` is not part of what you show or write unless the human asks
-for it: only `/crystal-harness:loop` reads it, every key in it is optional, and
-that command works without the block. Its keys are `labelPrefix` (default
-`"harness"`), `repo` (`"owner/name"`; default: the `origin` remote) and
-`baseBranch` (default: the repository's default branch).
+for it: only `/crystal-harness:loop` reads it, and that command asks for the one
+key it cannot do without. Its keys are `workerPermissionMode` (no default — the
+permission mode of the unattended sessions the loop starts, chosen by the human
+when they first run the loop, never by you), `maxParallel` (default 5),
+`labelPrefix` (default `"harness"`), `repo` (`"owner/name"`; default: the
+`origin` remote), `baseBranch` (default: the repository's default branch) and
+`worktreeDir` (default: `<repository>-worktrees/` beside the repository).
 
 `parallelEvaluation` defaults to `false`: a round is graded by one evaluator. Set
 to `true`, each round is graded by one evaluator per lens — `tests`, `api`, `code`,

@@ -170,6 +170,22 @@ branch with a draft pull request at the end. Nothing changes for a project that
 does not run it. It needs the GitHub CLI; `harness.issueLoop` in `config.json`
 is optional. See "[The issue loop](#the-issue-loop)".
 
+**0.25.0 makes the issue loop parallel.** `/crystal-harness:loop` now builds
+several issues at once, each in a git worktree and a headless Claude Code session
+of its own, in the order GitHub's issue dependencies give. What changes for a
+project that ran the 0.24.0 loop:
+
+- **`harness.issueLoop.workerPermissionMode` has to be set**, in `config.json` on
+  the base branch, before the loop starts anything. It has no default; the first
+  `/crystal-harness:loop` asks.
+- **The loop no longer waits for a merge before taking the next issue.** Issues
+  that should be built in order have to say so with GitHub's "blocked by".
+  `maxParallel: 1` builds one at a time but still does not wait for your merge.
+- **A blocked issue no longer ends the loop.** It stops itself and what depends
+  on it.
+- **An issue that was in progress under 0.24.0** is picked up as it is: the next
+  turn makes a worktree from its branch and gives it a worker.
+
 ## Quickstart
 
 ```
@@ -191,7 +207,7 @@ At any point:
 /crystal-harness:rules                 # turn defects that came back into approved project rules
 /crystal-harness:backlog [text]        # add something the spec does not cover, or decide on what agents proposed
 /crystal-harness:issue [text]          # report something that is broken, or see what became of your reports
-/crystal-harness:loop [interval|once|stop]  # build the GitHub issues you labelled approved, one plan and one draft pull request each
+/crystal-harness:loop [interval|once|status|stop]  # build the GitHub issues you labelled approved — each a plan in its own worktree and session, then a draft pull request
 ```
 
 After a plan is `done`, the next feature is started with
@@ -503,9 +519,12 @@ from `hooks/hooks.json` (python3 is assumed to be present).
     "maxAcceptanceCriteria": 20,      // cap per sprint contract, enforced by validate_contract.py
     "maxFinalQaRounds": 5,
     "issueLoop": {                    // optional; only /crystal-harness:loop reads it
+      "workerPermissionMode": "auto", // REQUIRED to start workers, no default: "auto" | "acceptEdits" | "dontAsk" | "bypassPermissions"
+      "maxParallel": 5,               // worker sessions running at once, 1–10
       "labelPrefix": "harness",       // the labels are <prefix>:approved, :in-progress, :review, :blocked
       "repo": null,                   // "owner/name"; null → read from the origin remote
-      "baseBranch": null              // null → the repository's default branch
+      "baseBranch": null,             // null → the repository's default branch
+      "worktreeDir": null             // null → <repository>-worktrees/ beside the repository
     }
   }
 }
@@ -1043,14 +1062,16 @@ Two things about when a report is picked up:
 ### The issue loop
 
 `/crystal-harness:loop` builds what the project's GitHub issues ask for: each
-issue you label becomes a plan of its own, on a branch of its own, and a draft
-pull request once its final assessment has passed.
+issue you label becomes a plan of its own, built in its own git worktree by its
+own Claude Code session — several at once, in the order GitHub's issue
+dependencies give — and a draft pull request once its final assessment has passed.
 
 ```
 /crystal-harness:loop            # at its own pace: one turn now, each turn schedules the next
 /crystal-harness:loop 30m        # one turn now, then one every 30 minutes
 /crystal-harness:loop once       # one turn, nothing scheduled
-/crystal-harness:loop stop       # cancel the schedule
+/crystal-harness:loop status     # what the next turn would do, and every worker — changes nothing
+/crystal-harness:loop stop       # cancel the schedule; running workers finish their issue
 ```
 
 The repetition is Claude Code's own `/loop`: the command checks the labels, then
@@ -1071,54 +1092,97 @@ journal and the pull request points you at the spec first. Only the issue's titl
 and description as they stand when the loop takes it are used; later edits and
 comments are not read.
 
+**Order is what you declare on GitHub.** An issue marked "blocked by" another is
+taken only when that one is closed as completed — for an issue the loop built,
+when you have merged its pull request. A chain of dependent issues is therefore
+built one after another, each from a base that already holds the one before, and
+issues that do not depend on each other are built at the same time. The loop
+reads GitHub's issue dependencies and nothing else: it does not infer a
+dependency from an issue's text, and it does not build on an unmerged branch. A
+blocker closed as "not planned" releases nothing — the turn's report names it,
+and the dependency or the label is yours to remove.
+
 Where the loop stands is kept on GitHub, in labels, because a branch cannot know
 what happened on another branch:
 
 | Label | Who sets it | Means |
 | --- | --- | --- |
 | `harness:approved` | you — the loop has no way to add it | build this issue |
-| `harness:in-progress` | the loop | taken; its plan is being built on `harness/issue-<n>` |
+| `harness:in-progress` | the loop | taken; a worker is building its plan on `harness/issue-<n>` |
 | `harness:review` | the loop | the plan passed; a draft pull request is open |
-| `harness:blocked` | the loop | the loop stopped here and waits for you |
+| `harness:blocked` | the loop | this issue stopped and waits for you |
 
-One turn asks `scripts/issue_loop.py next` what to do, and does that one thing:
+There are three roles, all the same command:
 
-| It says | Because | The turn |
+| Role | Runs | Does |
 | --- | --- | --- |
-| `take` | an approved issue is waiting and nothing is in flight | branches from the base, starts a plan from the issue, builds it, opens the draft pull request |
-| `resume` | an issue is in progress | goes on with its plan, on its branch |
-| `wait` | a draft pull request is open and not merged | does nothing |
-| `idle` | nothing is approved | does nothing |
-| `stop` | an issue is blocked, or its pull request was closed unmerged | ends the loop |
+| **dispatcher** | in your session, each turn of the loop | runs `scripts/issue_loop.py dispatch` and reports. It builds nothing and never switches the branch you are on |
+| **worker** | `claude -p "/crystal-harness:loop work <n>"`, in the issue's worktree | plans the issue, runs the whole build loop, opens the draft pull request or marks the issue blocked, and exits |
+| **refresher** | `claude -p "/crystal-harness:loop refresh <n>"`, in the same worktree | when the base branch has moved under an open pull request: merges the base in, runs the project's tests, pushes or blocks |
 
-Three properties are deliberate:
+One turn of the dispatcher, while fewer than `maxParallel` sessions (default 5)
+are running, in this order: a pull request whose branch is behind the base gets a
+refresher; an issue in progress whose worker is gone gets its worker back; each
+approved issue with no open dependency, oldest first, gets a worktree made from
+the base, is claimed, and gets a worker. Whatever the capacity, an issue whose
+pull request was merged is closed and its worktree removed.
 
-- **One issue at a time, and the next waits for your merge.** A plan builds on the
-  plans before it, and `plans.json` is committed; two unmerged branches would each
-  claim the same plan number. So the loop's pace is your merge pace — it never
-  merges and never marks a pull request ready.
-- **A block ends the loop.** When a plan stops on a stopping rule, the issue gets
-  `harness:blocked` with the reason as a comment, the branch is pushed as it is,
-  and nothing else is taken. Check the branch out and run `/crystal-harness:build`
-  to clear the block; then remove `harness:blocked` and put `harness:in-progress`
-  back, and the next `/crystal-harness:loop` finishes the issue and opens its pull
-  request. A pull request you close without merging blocks its issue the same way.
-- **The orchestrator never calls `gh`.** Every label, comment and pull request
-  goes through the script, which talks to GitHub with `gh api` only and refuses
-  what the state does not allow: an issue nobody approved, a pull request for a
-  plan that is not done or was started from another issue, an issue too long to
-  be a plan's idea (it is never cut to fit).
+**Worktrees and sessions.** A worktree is a second checkout of the same
+repository; they go in `<repository>-worktrees/issue-<n>` beside the repository
+(`worktreeDir` changes that). Each has its own working tree and its own
+`.harness/`, so two builds share no file. What they do share is the machine: a
+build that finds the application's port taken starts its own run on another one.
+A session's record and log are in `<git dir>/crystal-harness/workers/` — never
+committed, and the same from every checkout; `/crystal-harness:loop status` lists
+them.
 
-It needs the GitHub CLI, authenticated, and a base branch that already holds
-`.harness/` with no plan under way — `/crystal-harness:init` puts a project on a
-work branch, so merge that first. To have something changed before you merge a
-pull request, check its branch out and use `/crystal-harness:issue` or
-`/crystal-harness:backlog`, then `/crystal-harness:build`: the plan is an ordinary
-plan.
+**The permission mode is yours to set, once.** A worker is an unattended headless
+session: whatever its mode would stop to ask about is refused there. So
+`harness.issueLoop.workerPermissionMode` has no default, and the loop starts
+nothing until `config.json` on the base branch says `auto`, `acceptEdits`,
+`dontAsk` or `bypassPermissions`. The first `/crystal-harness:loop` asks.
 
-What is not enforced: anyone who may label issues in the repository can approve
-one, and that includes whatever acts with your own GitHub token. The loop's own
-commands cannot add the label; nothing stops another tool from doing so.
+**When two pull requests meet.** Every plan adds itself to `.harness/plans.json`,
+so as soon as you merge one pull request the others no longer merge cleanly. The
+refresher handles that: `scripts/issue_workers.py sync` merges the base into the
+branch and rebuilds `plans.json` to hold every plan of both, with the branch's own
+plan current — two branches each adding a plan is not a conflict. It then runs
+the project's `build` and `test` commands on the merged tree. Green, and the
+merge is pushed to the pull request. A conflict in any other file, or a red test,
+and the issue is blocked instead, with the files or the failing output: which of
+two changes gives way is not something an unattended session decides. No
+evaluator runs for a refresh — what an earlier plan built is held by the
+project's test suite, the same rule the harness already applies between plans —
+so a project with no test command gets its merges pushed unverified, and the
+refresher says so.
+
+**A block stops one issue.** A stopping rule, a conflict, a red refresh, a pull
+request you closed without merging, a worker that ended three times without
+finishing: the issue gets `harness:blocked` with the reason as a comment, and
+whatever is blocked by it waits. Every other issue goes on. The comment says how
+to continue — work on the branch, then remove `harness:blocked` and put back the
+label it names.
+
+Neither script-less shortcut exists: no command calls `gh`, `git worktree` or
+`claude` directly. `issue_loop.py` talks to GitHub with `gh api` only and refuses
+what the state does not allow — an issue nobody approved, a pull request for a
+plan that is not done or was started from another issue, an issue too long to be
+a plan's idea (it is never cut to fit).
+
+It needs the GitHub CLI and the `claude` CLI, both authenticated, and a base
+branch that already holds `.harness/` with no plan under way —
+`/crystal-harness:init` puts a project on a work branch, so merge that first. To
+have something changed before you merge a pull request, use
+`/crystal-harness:issue` or `/crystal-harness:backlog` and then
+`/crystal-harness:build` in that issue's worktree: the plan is an ordinary plan.
+
+What is not enforced, and what has not been measured: anyone who may label issues
+in the repository can approve one, and that includes whatever acts with your own
+GitHub token. An issue edited between your label and the loop's claim is built as
+edited. Five sessions use tokens five times as fast, and the account's usage
+limit ends a session mid-build — the next turn starts it again, three times at
+most. And `teamBuild` does not apply inside a worker, which is not an interactive
+session.
 
 ### Diagnosing a recurring issue
 
@@ -1442,7 +1506,8 @@ crystal-harness/
 │   ├── returned_files.py                # a file an agent handed back: SubagentStop capture, place, notes-path
 │   ├── rules.py                         # issue log, what became of each issue, the known issues a sprint is handed, rule candidates, approved rules, which rules a diff triggers
 │   ├── backlog.py                       # what the spec does not say yet: items the human added, proposals agents left, the human's decisions, what the planner is handed, the check that spec.md names each item
-│   ├── issue_loop.py                    # the issue loop's view of GitHub, through `gh api`: what a turn does, claiming an approved issue, the draft pull request, blocking, the labels
+│   ├── issue_loop.py                    # the issue loop's view of GitHub, through `gh api`: one turn of the dispatcher (dependencies, capacity, refreshes), claiming an approved issue, the draft pull request, blocking, the labels
+│   ├── issue_workers.py                 # the issue loop's worktrees and sessions: a worktree per issue, the headless worker and its record, stop, and the merge of the base that keeps plans.json whole
 │   ├── reported_issues.py               # defects the human reported: the report in their words, the open ones a round is handed, what each verdict found, withdrawals, where every report stands
 │   ├── validate_verdict.py              # verdict.json schema + what a pass may mean per mode
 │   ├── validate_contract.py             # contract.md criterion cap, scope size, id integrity, every known issue taken or left
@@ -1576,16 +1641,25 @@ every agent a write into a finished plan or into `plans.json`; an unreadable
 working unchanged, and movable into `plans/01-…` — unchanged — only once it is
 `done`.
 
-**67 cases over the issue loop**, against a fake `gh`, so no GitHub is needed: the
-oldest approved issue being taken and no other; nothing being taken while an
-issue is in progress, while a draft pull request is open, or while an issue is
-blocked; a merged pull request freeing the loop and a closed one blocking its
-issue; an issue nobody approved, a closed one, a pull request and one too long
-for a plan's idea all being refused with nothing written or relabelled; the
-issue's text reaching the idea file character for character; a pull request
-being opened, as a draft, only for a plan that is done, has a passing final
-round and was started from that issue, and not twice; no code path adding the
-approved label; and GitHub or `gh` failing as a sentence, not a decision.
+**109 cases over the issue loop**, against a fake `gh` and a fake `claude`, with
+real git repositories, worktrees and processes: every approved issue with no
+open dependency being started, each in a worktree of its own on its own branch,
+the main checkout left on its branch; an issue blocked by an open issue, by one
+closed as not planned, or by one in another repository not being started, and
+being started once its blocker is completed; five sessions at most, or
+`maxParallel`; nothing being claimed without a permission mode; a worker that is
+gone being started again, three times at most, then its issue blocked with the
+end of its log; a branch that already exists, or exists nowhere, blocking rather
+than being built over; a base that cannot start a plan claiming nothing and
+leaving no worktree; a moved base giving an open pull request a refresher, each
+move a new job; a merged pull request closing its issue and releasing its
+dependent; a closed one blocking only its own issue; the merge of two branches
+that each added a plan keeping every plan in `plans.json`, while a conflict in
+the product's files is refused and the worktree put back; a worktree removed
+when its issue is closed, never over uncommitted work; the issue's text reaching
+the idea file character for character; a pull request opened, as a draft, only
+for a plan that is done and was started from that issue; and no code path adding
+the approved label.
 
 **74 cases over the backlog**: an item the human adds being approved by being
 asked for, its text taken from a file and recorded as written — quotes, backticks

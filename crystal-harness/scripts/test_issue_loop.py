@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Regression tests for the issue loop's view of GitHub (scripts/issue_loop.py).
+"""Regression tests for the issue loop (scripts/issue_loop.py, scripts/issue_workers.py).
 
-The loop builds what an issue says with no human reading the spec first, so the
-quiet failures are the ones that matter: taking an issue nobody approved,
-taking a second one while the first is unmerged, going on past a block, opening
-a pull request for a plan that did not pass, or cutting an issue's text to fit.
+The loop builds what an issue says with no human reading the spec first, and
+several at once, so the quiet failures are the ones that matter: taking an
+issue nobody approved, building one before what it depends on is merged,
+starting more sessions than allowed, two builds sharing a tree, going on past a
+block, opening a pull request for a plan that did not pass, a plan lost from
+`plans.json` when two branches meet, or cutting an issue's text to fit.
 
-GitHub is a fake `gh` here — a small program that answers `gh api` from a JSON
-file and records every write — reached through `CRYSTAL_HARNESS_GH`.
+GitHub is a fake `gh` — a small program that answers `gh api` from a JSON file
+and records every write — reached through `CRYSTAL_HARNESS_GH`. A worker's
+session is a fake `claude`, reached through `CRYSTAL_HARNESS_CLAUDE`. The git
+repositories, worktrees and processes are real.
 
 No framework — run it directly:
 
@@ -18,11 +22,13 @@ Exits 0 when every case passes, 1 otherwise.
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FAILURES = []
@@ -103,6 +109,15 @@ if parts[0] == "issues" and len(parts) == 4 and parts[2] == "labels" and method 
     it["labels"].remove(name); save([])
 if parts[0] == "issues" and parts[2:] == ["comments"] and method == "POST":
     find(parts[1]).setdefault("comments", []).append(body["body"]); save({})
+if parts[0] == "issues" and parts[2:] == ["dependencies", "blocked_by"] and method == "GET":
+    out = []
+    for dep in find(parts[1]).get("blocked_by", []):
+        if isinstance(dep, dict):
+            out.append(dep)
+        else:
+            out.append({"number": dep, "state": find(dep)["state"], "state_reason": find(dep).get("state_reason"),
+                        "repository_url": "https://api.example.test/repos/" + world["repo"]})
+    save(out)
 if parts == ["pulls"] and method == "GET":
     head = fields["head"].split(":", 1)[1]
     save([p for p in world.get("pulls", []) if p["head"] == head])
@@ -114,6 +129,23 @@ if parts == ["pulls"] and method == "POST":
     world["pulls"].append(pull); save(pull)
 sys.stderr.write("fake gh: unhandled %s %s\n" % (method, rest)); sys.exit(2)
 '''
+
+FAKE_CLAUDE = r'''#!/usr/bin/env python3
+import json, os, sys, time
+with open(os.environ["FAKE_CLAUDE_LOG"], "a") as f:
+    f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(),
+                        "ceiling": os.environ.get("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS")}) + "\n")
+time.sleep(float(os.environ.get("FAKE_CLAUDE_SLEEP", "0")))
+print("fake session output")
+sys.exit(int(os.environ.get("FAKE_CLAUDE_EXIT", "0")))
+'''
+
+
+def git(cwd, *args):
+    proc = subprocess.run(["git", "-C", cwd, "-c", "user.email=t@example.test", "-c", "user.name=t", *args],
+                          capture_output=True, text=True)
+    assert proc.returncode == 0, (args, proc.stderr)
+    return proc.stdout.strip()
 
 
 def check(name, condition, detail=""):
@@ -132,19 +164,26 @@ def write(root, rel, content):
     return path
 
 
-def issue(number, labels, title=None, body="", state="open", pull_request=False):
+def issue(number, labels, title=None, body="", state="open", pull_request=False, blocked_by=(),
+          state_reason=None):
     item = {"number": number, "title": title or f"Issue {number}", "body": body, "state": state,
-            "labels": list(labels), "comments": []}
+            "labels": list(labels), "comments": [], "blocked_by": list(blocked_by),
+            "state_reason": state_reason or ("completed" if state == "closed" else None)}
     if pull_request:
         item["pull_request"] = {}
     return item
+
+
+def read_json(root, rel):
+    with open(os.path.join(root, *rel.split("/")), "r", encoding="utf-8") as f:
+        return json.load(f)
 
 
 class World:
     def __init__(self, tools, issues, pulls=None, config=None, **extra):
         self.root = tempfile.mkdtemp(prefix="issue-loop-test-")
         self.tools = tools
-        section = {"repo": "acme/app"}
+        section = {"repo": "acme/app", "workerPermissionMode": "acceptEdits"}
         section.update(config or {})
         write(self.root, ".harness/config.json", {"harness": {"issueLoop": section}})
         self.path = os.path.join(self.root, "world.json")
@@ -153,15 +192,92 @@ class World:
         with open(self.path, "w") as f:
             json.dump(world, f)
 
-    def run(self, *args):
-        env = dict(os.environ, CRYSTAL_HARNESS_GH=os.path.join(self.tools, "gh"), FAKE_GH_WORLD=self.path)
-        return subprocess.run(["python3", os.path.join(HERE, "issue_loop.py"), *args, "--project-dir", self.root],
-                              capture_output=True, text=True, env=env)
+    def env(self, **more):
+        env = dict(os.environ, CRYSTAL_HARNESS_GH=os.path.join(self.tools, "gh"), FAKE_GH_WORLD=self.path,
+                   CRYSTAL_HARNESS_CLAUDE=os.path.join(self.tools, "claude"),
+                   FAKE_CLAUDE_LOG=os.path.join(self.root, "..", os.path.basename(self.root) + ".claude.log"),
+                   GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.test",
+                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.test")
+        env.pop("FAKE_CLAUDE_SLEEP", None)
+        env.pop("FAKE_CLAUDE_EXIT", None)
+        env.update(more)
+        return env
 
-    def next(self):
-        proc = self.run("next")
-        lines = proc.stdout.splitlines()
-        return (lines[0] if lines else None), (json.loads(lines[1]) if len(lines) > 1 else {}), proc
+    def run(self, *args, script="issue_loop.py", cwd=None, **more):
+        return subprocess.run(["python3", os.path.join(HERE, script), *args, "--project-dir", cwd or self.root],
+                              capture_output=True, text=True, env=self.env(**more))
+
+    def dispatch(self, *args, **more):
+        proc = self.run("dispatch", *args, **more)
+        try:
+            return json.loads(proc.stdout), proc
+        except ValueError:
+            return {}, proc
+
+    def sessions(self):
+        try:
+            with open(self.env()["FAKE_CLAUDE_LOG"]) as f:
+                return [json.loads(line) for line in f if line.strip()]
+        except OSError:
+            return []
+
+    def workers(self):
+        proc = self.run("status", "--json", script="issue_workers.py")
+        return {row["issue"]: row for row in json.loads(proc.stdout)} if proc.returncode == 0 else {}
+
+    def settle(self, number, timeout=10.0):
+        """Wait until issue `number`'s worker has ended."""
+        end = time.time() + timeout
+        while time.time() < end:
+            row = self.workers().get(number)
+            if row and row["state"] != "running":
+                return row
+            time.sleep(0.05)
+        return self.workers().get(number)
+
+    def worktree(self, number):
+        return os.path.join(os.path.dirname(self.root), os.path.basename(self.root) + "-worktrees",
+                            f"issue-{number}")
+
+    def repo(self, plans=None):
+        """Make the project a real repository with an `origin` whose `main` holds .harness/."""
+        self.origin = self.root + ".origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.origin], check=True)
+        write(self.root, ".harness/plans.json", plans or {"schemaVersion": 1, "current": None, "plans": []})
+        write(self.root, ".gitignore", "world.json\n.harness/artifacts/\n")
+        write(self.root, "app.txt", "one\n")
+        git(self.root, "init", "-q", "-b", "main")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "init")
+        git(self.root, "remote", "add", "origin", self.origin)
+        git(self.root, "push", "-q", "-u", "origin", "main")
+        return self
+
+    def push_branch(self, number, files=None, plan=None):
+        """Give origin a branch harness/issue-<n>, as a worker that built a plan would have."""
+        branch = f"harness/issue-{number}"
+        git(self.root, "checkout", "-q", "-b", branch, "origin/main")
+        for rel, content in (files or {f"feature-{number}.txt": "x\n"}).items():
+            write(self.root, rel, content)
+        if plan:
+            index = read_json(self.root, ".harness/plans.json")
+            index["plans"].append({"id": plan, "number": len(index["plans"]) + 1, "title": plan,
+                                   "idea": f"{plan} (#{number})", "createdAt": "t", "baseCommit": None})
+            index["current"] = plan
+            write(self.root, ".harness/plans.json", json.dumps(index, indent=2) + "\n")
+            write(self.root, f".harness/plans/{plan}/spec.md", "# spec\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", f"build {number}")
+        git(self.root, "push", "-q", "origin", branch)
+        git(self.root, "checkout", "-q", "main")
+        git(self.root, "branch", "-q", "-D", branch)
+
+    def move_base(self, files):
+        for rel, content in files.items():
+            write(self.root, rel, content)
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "base moves")
+        git(self.root, "push", "-q", "origin", "main")
 
     def data(self):
         with open(self.path) as f:
@@ -198,6 +314,10 @@ def main():
     with open(gh, "w") as f:
         f.write(FAKE_GH)
     os.chmod(gh, os.stat(gh).st_mode | stat.S_IEXEC)
+    fake_claude = os.path.join(tools, "claude")
+    with open(fake_claude, "w") as f:
+        f.write(FAKE_CLAUDE)
+    os.chmod(fake_claude, os.stat(fake_claude).st_mode | stat.S_IEXEC)
     worlds = []
 
     def world(*args, **kwargs):
@@ -206,75 +326,303 @@ def main():
         return w
 
     try:
-        # ------------------------------------------------ next: which issue, if any
-        w = world([issue(1, []), issue(2, ["bug"])])
-        word, facts, proc = w.next()
-        check("nothing approved: idle", word == "idle" and proc.returncode == 0, proc.stderr)
-        check("idle changes nothing on GitHub", w.writes() == [])
 
-        w = world([issue(7, [A]), issue(3, [A]), issue(5, []), issue(2, [A], pull_request=True)])
-        word, facts, _ = w.next()
-        check("approved issues: take the oldest", word == "take" and facts["issue"] == 3, facts)
-        check("take names the branch and the base", facts["branch"] == "harness/issue-3" and facts["base"] == "main")
-        check("take says how many more are waiting, pull requests not counted", facts["waiting"] == 1, facts)
-        check("next does not relabel the issue it names", w.issue(3)["labels"] == [A] and w.writes() == [])
+        def names(out, key):
+            return [e["issue"] for e in out.get(key, [])]
 
-        w = world([issue(1, [A])], config={"baseBranch": "develop"})
-        check("baseBranch from the config wins over the default branch", w.next()[1]["base"] == "develop")
-        w = world([issue(1, [A])], default_branch="trunk")
-        check("without one, the repository's default branch is the base", w.next()[1]["base"] == "trunk")
+        # ------------------------------------------------ dispatch: what is taken
+        w = world([issue(1, []), issue(2, ["bug"])]).repo()
+        out, proc = w.dispatch()
+        check("nothing approved: nothing started", proc.returncode == 0 and out.get("active") == 0
+              and names(out, "started") == [], proc.stderr)
+        check("an idle turn changes nothing on GitHub and starts no session", w.writes() == [] and w.sessions() == [])
 
-        w = world([issue(1, ["ship:approved"]), issue(2, [A])], config={"labelPrefix": "ship"})
-        word, facts, _ = w.next()
-        check("labelPrefix changes which label approves", word == "take" and facts["issue"] == 1, facts)
+        w = world([issue(7, [A]), issue(3, [A]), issue(5, []), issue(2, [A], pull_request=True)]).repo()
+        out, proc = w.dispatch("--dry-run")
+        check("a dry run names what it would start, oldest first, pull requests left out",
+              names(out, "started") == [3, 7] and out["dryRun"] is True, proc.stderr or out)
+        check("a dry run claims nothing, makes no worktree and starts no session",
+              w.writes() == [] and w.sessions() == [] and not os.path.exists(w.worktree(3)))
 
-        w = world([issue(1, [A], state="closed")])
-        check("a closed issue is never taken", w.next()[0] == "idle")
+        out, proc = w.dispatch(FAKE_CLAUDE_SLEEP="2")
+        check("every approved issue with no dependency is started", names(out, "started") == [3, 7]
+              and out["active"] == 2, proc.stderr or out)
+        check("each is claimed: in-progress, and told so", w.issue(3)["labels"] == [W] and w.issue(7)["labels"] == [W]
+              and len(w.issue(3)["comments"]) == 1)
+        check("each has a worktree of its own, on its own branch from the base",
+              git(w.worktree(3), "branch", "--show-current") == "harness/issue-3"
+              and git(w.worktree(7), "branch", "--show-current") == "harness/issue-7"
+              and git(w.worktree(3), "rev-parse", "HEAD") == git(w.root, "rev-parse", "origin/main"))
+        check("the main checkout stays on its branch", git(w.root, "branch", "--show-current") == "main")
+        idea = os.path.join(w.worktree(3), ".harness", "artifacts", "plan-idea.txt")
+        check("the issue's text is in its own worktree, not the main checkout",
+              os.path.exists(idea) and open(idea).read().startswith("Issue 3 (#3)")
+              and not os.path.exists(os.path.join(w.root, ".harness", "artifacts", "plan-idea.txt")))
+        check("the worktree is clean apart from that ignored file",
+              git(w.worktree(3), "status", "--porcelain") == "")
+        time.sleep(0.6)
+        sessions = sorted(w.sessions(), key=lambda x: x["cwd"])
+        check("one session per issue, started in its worktree",
+              [os.path.realpath(x["cwd"]) for x in sessions]
+              == [os.path.realpath(w.worktree(3)), os.path.realpath(w.worktree(7))], sessions)
+        first = sessions[0] if sessions else {"argv": []}
+        check("the session is headless and runs the loop's worker command for that issue",
+              first["argv"][:2] == ["-p", "/crystal-harness:loop work 3"], first)
+        check("it runs in the configured permission mode",
+              first["argv"][first["argv"].index("--permission-mode") + 1] == "acceptEdits")
+        check("it is told not to end its own background agents", first.get("ceiling") == "0")
+        check("a running worker reads as running", w.workers()[3]["state"] == "running", w.workers())
+        out, proc = w.dispatch(FAKE_CLAUDE_SLEEP="2")
+        check("a second turn while they run starts nothing again",
+              names(out, "running") == [3, 7] and names(out, "started") == [] and names(out, "restarted") == []
+              and len(w.sessions()) == 2, out)
+        w.settle(3), w.settle(7)
+        check("a worker that ended reads as exited with its code", w.workers()[3]["state"] == "exited 0", w.workers())
 
-        many = [issue(n, ["other"]) for n in range(1, 151)] + [issue(200, [A])]
-        w = world(many)
-        check("an approved issue is found among many others", w.next()[1].get("issue") == 200)
-        w = world([issue(n, [A]) for n in range(1, 131)])
-        check("more than a page of approved issues is counted in full", w.next()[1]["waiting"] == 129)
+        # ------------------------------------------------ dispatch: dependencies
+        w = world([issue(1, [A]), issue(2, [A], blocked_by=[1]), issue(3, [A], blocked_by=[2]),
+                   issue(4, [A])]).repo()
+        out, _ = w.dispatch()
+        check("an issue blocked by an open issue is not started; independent ones are",
+              names(out, "started") == [1, 4] and names(out, "waitingForDependency") == [2, 3], out)
+        check("the waiting issue is told what it waits for and keeps its label",
+              out["waitingForDependency"][0]["blockedBy"] == ["#1"] and w.issue(2)["labels"] == [A])
+        w.settle(1), w.settle(4)
 
-        # ------------------------------------------------ next: one issue in flight at a time
-        w = world([issue(1, [A]), issue(4, [W])])
-        word, facts, _ = w.next()
-        check("an issue in progress is resumed before anything is taken",
-              word == "resume" and facts["issue"] == 4 and facts["branch"] == "harness/issue-4", facts)
+        w = world([issue(1, [], state="closed"), issue(2, [A], blocked_by=[1]), issue(3, [A], blocked_by=[2])]).repo()
+        out, _ = w.dispatch()
+        check("once the blocker is closed as completed, its dependent is started — and only that link of the chain",
+              names(out, "started") == [2] and names(out, "waitingForDependency") == [3], out)
+        w.settle(2)
 
-        w = world([issue(1, [A]), issue(4, [R])],
-                  pulls=[{"number": 9, "state": "open", "merged_at": None, "head": "harness/issue-4",
-                          "html_url": "u"}])
-        word, facts, _ = w.next()
-        check("an open pull request: wait, even with an approved issue behind it",
-              word == "wait" and facts["issue"] == 4 and facts["pullRequest"] == 9, facts)
-        check("waiting changes nothing on GitHub", w.writes() == [])
+        w = world([issue(1, [], state="closed", state_reason="not_planned"), issue(2, [A], blocked_by=[1])]).repo()
+        out, _ = w.dispatch()
+        check("a blocker closed as not planned does not release its dependent",
+              names(out, "started") == [] and out["waitingForDependency"][0]["closedUnbuilt"] == ["#1"], out)
 
-        w = world([issue(1, [A]), issue(4, [R])],
-                  pulls=[{"number": 9, "state": "closed", "merged_at": "2026-12-01T00:00:00Z",
-                          "head": "harness/issue-4"}])
-        word, facts, _ = w.next()
-        check("a merged pull request frees the loop to take the next issue", word == "take" and facts["issue"] == 1)
-        check("an issue the merge left open is closed and loses the review label",
-              w.issue(4)["state"] == "closed" and R not in w.issue(4)["labels"], w.issue(4))
+        w = world([issue(2, [A], blocked_by=[{"number": 9, "state": "open",
+                                             "repository_url": "https://api.example.test/repos/other/lib"}])]).repo()
+        out, _ = w.dispatch()
+        check("a blocker in another repository counts, and is named with its repository",
+              out["waitingForDependency"][0]["blockedBy"] == ["other/lib#9"], out)
 
-        w = world([issue(1, [A]), issue(4, [R])],
-                  pulls=[{"number": 9, "state": "closed", "merged_at": None, "head": "harness/issue-4"}])
-        word, facts, _ = w.next()
-        check("a pull request closed unmerged stops the loop", word == "stop" and facts["issue"] == 4, facts)
-        check("…and the issue becomes blocked, with a comment saying why",
-              w.issue(4)["labels"] == [B] and "closed without being merged" in w.issue(4)["comments"][0], w.issue(4))
-        check("…and the next turn still stops there", w.next()[0] == "stop")
-        check("…without commenting a second time", len(w.issue(4)["comments"]) == 1)
+        w = world([issue(1, [B]), issue(2, [A], blocked_by=[1]), issue(3, [A])]).repo()
+        out, _ = w.dispatch()
+        check("a blocked issue stops what depends on it and nothing else",
+              names(out, "blocked") == [1] and names(out, "waitingForDependency") == [2]
+              and names(out, "started") == [3], out)
+        w.settle(3)
 
-        w = world([issue(1, [A]), issue(4, [R])])
-        check("a review label with no pull request stops the loop", w.next()[0] == "stop")
+        # ------------------------------------------------ dispatch: capacity
+        w = world([issue(n, [A]) for n in range(1, 9)]).repo()
+        out, _ = w.dispatch(FAKE_CLAUDE_SLEEP="3")
+        check("five workers at most by default", names(out, "started") == [1, 2, 3, 4, 5]
+              and names(out, "waitingForCapacity") == [6, 7, 8] and out["active"] == 5, out)
+        check("an issue waiting for capacity keeps its approved label", w.issue(6)["labels"] == [A])
+        out, _ = w.dispatch(FAKE_CLAUDE_SLEEP="3")
+        check("while five run, the next turn starts none", names(out, "started") == [] and out["active"] == 5, out)
+        for n in range(1, 6):
+            w.run("stop", str(n), script="issue_workers.py")
 
-        w = world([issue(1, [A]), issue(2, [W]), issue(6, [B])])
-        word, facts, _ = w.next()
-        check("a blocked issue stops the loop before anything else", word == "stop" and facts["issue"] == 6, facts)
-        check("stopping changes nothing on GitHub", w.writes() == [])
+        w = world([issue(n, [A]) for n in range(1, 4)], config={"maxParallel": 1}).repo()
+        out, _ = w.dispatch(FAKE_CLAUDE_SLEEP="3")
+        check("maxParallel 1 builds one at a time", names(out, "started") == [1] and len(w.sessions()) == 1, out)
+        check("stop ends a running worker", w.run("stop", "1", script="issue_workers.py").returncode == 0
+              and w.workers()[1]["state"] != "running", w.workers())
+        check("a stopped worker's issue is still in progress", w.issue(1)["labels"] == [W])
+        w = world([issue(1, [A])], config={"maxParallel": 0}).repo()
+        check("maxParallel outside 1-10 is refused", w.dispatch()[1].returncode == 1)
+
+        # ------------------------------------------------ dispatch: the permission mode is the human's
+        w = world([issue(1, [A])], config={"workerPermissionMode": None}).repo()
+        out, proc = w.dispatch()
+        check("without a permission mode nothing is claimed or started",
+              proc.returncode == 1 and "workerPermissionMode" in proc.stderr and w.writes() == []
+              and w.sessions() == [], proc.stderr)
+        check("…though a dry run still says what would happen", names(w.dispatch("--dry-run")[0], "started") == [1])
+        w = world([issue(1, [A])], config={"workerPermissionMode": "yolo"}).repo()
+        check("an unknown permission mode is refused", w.dispatch()[1].returncode == 1 and w.writes() == [])
+
+        # ------------------------------------------------ dispatch: a worker that is gone
+        w = world([issue(4, [W])]).repo()
+        w.push_branch(4)
+        out, _ = w.dispatch()
+        check("an issue in progress with no worker gets one, on the branch that exists",
+              names(out, "restarted") == [4] and os.path.exists(os.path.join(w.worktree(4), "feature-4.txt")), out)
+        w.settle(4)
+        check("the restarted session is the worker command again",
+              w.sessions()[-1]["argv"][1] == "/crystal-harness:loop work 4")
+        w.dispatch(), w.settle(4)
+        out, _ = w.dispatch()
+        w.settle(4)
+        check("three launches that all ended are as many as it gets", w.workers()[4]["launches"] == 3, w.workers())
+        out, _ = w.dispatch()
+        check("the fourth turn blocks the issue instead, with the end of its log",
+              names(out, "blocked") == [4] and w.issue(4)["labels"] == [B]
+              and "started 3 times" in w.issue(4)["comments"][-1]
+              and "fake session output" in w.issue(4)["comments"][-1] and len(w.sessions()) == 3, w.issue(4))
+
+        w = world([issue(4, [W])]).repo()
+        out, _ = w.dispatch()
+        check("an issue in progress whose branch exists nowhere is blocked, not rebuilt from nothing",
+              names(out, "blocked") == [4] and w.issue(4)["labels"] == [B] and w.sessions() == [], out)
+
+        w = world([issue(4, [A])]).repo()
+        w.push_branch(4)
+        out, _ = w.dispatch()
+        check("an approved issue whose branch already exists is blocked, not built over it",
+              names(out, "blocked") == [4] and w.issue(4)["labels"] == [B] and w.sessions() == []
+              and "already exists" in w.issue(4)["comments"][-1], out)
+
+        # ------------------------------------------------ dispatch: a base that cannot start a plan
+        busy = {"schemaVersion": 1, "current": "01-thing", "plans": [
+            {"id": "01-thing", "number": 1, "title": "t", "idea": "t", "createdAt": "t", "baseCommit": None}]}
+        w = world([issue(1, [A]), issue(2, [A])])
+        write(w.root, ".harness/plans/01-thing/state.json", {
+            "schemaVersion": 3, "plan": "01-thing", "phase": "building", "currentSprint": 1, "currentRound": 1,
+            "sprints": [{"index": 1, "status": "building"}], "finalRounds": [], "lastGoodCommit": None,
+            "updatedAt": "t"})
+        w.repo(plans=busy)
+        out, _ = w.dispatch()
+        check("a base with a plan under way: nothing is claimed, and the turn says why",
+              names(out, "started") == [] and w.writes() == [] and w.sessions() == []
+              and any("no issue can be started" in p for p in out["problems"]), out)
+        check("…and no worktree or branch is left behind",
+              not os.path.exists(w.worktree(1)) and git(w.root, "branch", "--list", "harness/*") == "")
+
+        # ------------------------------------------------ dispatch: pull requests
+        def pull(number, n, state="open", merged=None):
+            return {"number": number, "state": state, "merged_at": merged, "head": f"harness/issue-{n}",
+                    "html_url": f"https://example.test/pull/{number}"}
+
+        w = world([issue(1, [A]), issue(4, [R])], pulls=[pull(9, 4)]).repo()
+        w.push_branch(4)
+        out, _ = w.dispatch()
+        check("an open pull request on a current base only waits for its merge",
+              names(out, "waitingForMerge") == [4] and out["waitingForMerge"][0]["pullRequest"] == 9, out)
+        check("…and does not hold back an independent issue", names(out, "started") == [1], out)
+        w.settle(1)
+
+        w = world([issue(4, [R])], pulls=[pull(9, 4)]).repo()
+        w.push_branch(4)
+        w.move_base({"app.txt": "two\n"})
+        out, _ = w.dispatch()
+        w.settle(4)
+        check("when the base moves, the pull request's branch gets a refresh worker",
+              names(out, "refreshing") == [4] and w.sessions()[-1]["argv"][1] == "/crystal-harness:loop refresh 4",
+              out)
+        check("the refresh leaves the issue's label alone", w.issue(4)["labels"] == [R])
+        for text in ("three\n", "four\n", "five\n"):
+            w.move_base({"app.txt": text})
+            out, _ = w.dispatch()
+            w.settle(4)
+        check("each move of the base is a new refresh job: the fourth is started, not blocked",
+              names(out, "refreshing") == [4] and w.workers()[4]["launches"] == 1 and w.issue(4)["labels"] == [R],
+              out)
+        w.dispatch(), w.settle(4), w.dispatch(), w.settle(4)
+        out, _ = w.dispatch()
+        check("…but three refreshes for the same base that never brought it in block the issue",
+              names(out, "blocked") == [4] and w.issue(4)["labels"] == [B], out)
+        check("base prints the branch plans start from", w.run("base").stdout.strip() == "main")
+
+        w = world([issue(1, [A], blocked_by=[4]), issue(4, [R])],
+                  pulls=[pull(9, 4, "closed", "2026-12-01T00:00:00Z")]).repo()
+        w.push_branch(4)
+        out, _ = w.dispatch()
+        check("a merged pull request closes its issue and drops the review label",
+              names(out, "merged") == [4] and w.issue(4)["state"] == "closed" and R not in w.issue(4)["labels"],
+              w.issue(4))
+        check("…and the issue that waited on it is started in the same turn", names(out, "started") == [1], out)
+        w.settle(1)
+
+        w = world([issue(1, [A]), issue(4, [R])], pulls=[pull(9, 4, "closed")]).repo()
+        out, _ = w.dispatch()
+        check("a pull request closed unmerged blocks its issue, with a comment",
+              names(out, "blocked") == [4] and w.issue(4)["labels"] == [B]
+              and "closed without being merged" in w.issue(4)["comments"][0], out)
+        check("…and the loop goes on with the others", names(out, "started") == [1], out)
+        w.settle(1)
+        out, _ = w.dispatch()
+        check("a blocked issue is reported each turn and not commented on again",
+              names(out, "blocked") == [4] and len(w.issue(4)["comments"]) == 1, out)
+
+        w = world([issue(4, [R])]).repo()
+        check("a review label with no pull request blocks the issue",
+              names(w.dispatch()[0], "blocked") == [4] and w.issue(4)["labels"] == [B])
+
+        # ------------------------------------------------ dispatch: worktrees of finished issues
+        w = world([issue(3, [A])]).repo()
+        w.dispatch()
+        w.settle(3)
+        data = w.data()
+        data["issues"][0].update({"state": "closed", "labels": []})
+        json.dump(data, open(w.path, "w"))
+        w.dispatch()
+        check("the worktree of a closed issue is removed", not os.path.exists(w.worktree(3)) and 3 not in w.workers())
+
+        w = world([issue(3, [A])]).repo()
+        w.dispatch()
+        w.settle(3)
+        write(w.worktree(3), "unsaved.txt", "work")
+        data = w.data()
+        data["issues"][0].update({"state": "closed", "labels": []})
+        json.dump(data, open(w.path, "w"))
+        out, _ = w.dispatch()
+        check("…but never over uncommitted work", os.path.exists(os.path.join(w.worktree(3), "unsaved.txt"))
+              and any("worktree kept" in p for p in out["problems"]), out)
+
+        # ------------------------------------------------ sync: two branches' plans meet
+        one = {"schemaVersion": 1, "current": "01-first", "plans": [
+            {"id": "01-first", "number": 1, "title": "f", "idea": "f", "createdAt": "t", "baseCommit": None}]}
+        w = world([issue(4, [R]), issue(5, [R])],
+                  pulls=[pull(8, 4, "closed", "2026-12-01T00:00:00Z"), pull(9, 5)])
+        write(w.root, ".harness/plans/01-first/spec.md", "# first\n")
+        w.repo(plans=one)
+        w.push_branch(4, plan="02-issue-4-export")
+        w.push_branch(5, plan="02-issue-5-import")
+        # issue 4 is merged into main
+        git(w.root, "merge", "-q", "--no-ff", "-m", "merge 4", "origin/harness/issue-4")
+        git(w.root, "push", "-q", "origin", "main")
+        out, _ = w.dispatch()
+        w.settle(5)
+        check("the unmerged branch is the one refreshed", names(out, "refreshing") == [5], out)
+        proc = w.run("sync", "--base", "main", script="issue_workers.py", cwd=w.worktree(5))
+        index = read_json(w.worktree(5), ".harness/plans.json")
+        check("sync merges the base in although both branches added a plan", proc.returncode == 0
+              and proc.stdout.startswith("merged"), proc.stdout + proc.stderr)
+        check("no plan is lost: the base's first, then this branch's own",
+              [p["id"] for p in index["plans"]] == ["01-first", "02-issue-4-export", "02-issue-5-import"], index)
+        check("the branch's own plan stays current", index["current"] == "02-issue-5-import")
+        check("the merge is committed and the tree is clean",
+              git(w.worktree(5), "status", "--porcelain") == ""
+              and os.path.exists(os.path.join(w.worktree(5), "feature-4.txt")))
+        check("the other plan's files came with it",
+              os.path.exists(os.path.join(w.worktree(5), ".harness/plans/02-issue-4-export/spec.md")))
+        check("plans.py still resolves the current plan after the merge",
+              w.run("current", script="plans.py", cwd=w.worktree(5)).stdout.strip()
+              == ".harness/plans/02-issue-5-import")
+        proc = w.run("sync", "--base", "main", script="issue_workers.py", cwd=w.worktree(5))
+        check("sync again has nothing to do", proc.returncode == 0 and proc.stdout.startswith("up to date"))
+        git(w.worktree(5), "push", "-q", "origin", "harness/issue-5")
+        out, _ = w.dispatch()
+        check("once refreshed and pushed, the pull request only waits for its merge",
+              names(out, "waitingForMerge") == [5] and names(out, "refreshing") == [], out)
+
+        w = world([issue(4, [R])], pulls=[pull(9, 4)]).repo()
+        w.push_branch(4, files={"app.txt": "ours\n"})
+        w.move_base({"app.txt": "theirs\n"})
+        w.dispatch()
+        w.settle(4)
+        head = git(w.worktree(4), "rev-parse", "HEAD")
+        proc = w.run("sync", "--base", "main", script="issue_workers.py", cwd=w.worktree(4))
+        check("a conflict in the product's own files is not resolved: exit 2, naming the file",
+              proc.returncode == 2 and "app.txt" in proc.stdout.splitlines(), proc.stdout + proc.stderr)
+        check("…and the worktree is put back exactly as it was",
+              git(w.worktree(4), "rev-parse", "HEAD") == head and git(w.worktree(4), "status", "--porcelain") == ""
+              and open(os.path.join(w.worktree(4), "app.txt")).read() == "ours\n")
+        write(w.worktree(4), "half.txt", "x")
+        check("sync refuses to merge over uncommitted changes",
+              w.run("sync", "--base", "main", script="issue_workers.py", cwd=w.worktree(4)).returncode == 1)
 
         # ------------------------------------------------ claim
         w = world([issue(3, [A, "bug"], title="  Export   to CSV ", body="Line one\r\n\r\n$(rm -rf /) `x`\n")])
@@ -290,7 +638,6 @@ def main():
         check("claim says on the issue that later edits are not read",
               len(w.issue(3)["comments"]) == 1 and "harness/issue-3" in w.issue(3)["comments"][0]
               and "later edits" in w.issue(3)["comments"][0])
-        check("after a claim, next resumes that issue", w.next()[0] == "resume")
         check("an issue cannot be claimed twice", w.run("claim", "3", "--out", out).returncode == 1)
 
         w = world([issue(3, ["bug"])])
@@ -335,7 +682,6 @@ def main():
               and "design waived" in pull["body"] and "`headless`" in pull["body"], pull.get("body"))
         check("the issue moves to review and is told the pull request's number",
               w.issue(3)["labels"] == [R] and "#100" in w.issue(3)["comments"][-1], w.issue(3))
-        check("after pr, next waits for the merge", w.next()[0] == "wait")
 
         w = world([issue(3, [W])],
                   pulls=[{"number": 9, "state": "open", "merged_at": None, "head": "harness/issue-3",
@@ -375,7 +721,7 @@ def main():
               proc.returncode == 0 and sorted(w.issue(3)["labels"]) == sorted([B, "bug"]), proc.stderr)
         check("the reason is posted on the issue, with the branch",
               "B-1 came back three times" in w.issue(3)["comments"][0] and "harness/issue-3" in w.issue(3)["comments"][0])
-        check("after block, next stops", w.next()[0] == "stop")
+        check("the comment says which label to put back", "`harness:in-progress` back" in w.issue(3)["comments"][0])
         w = world([issue(3, ["bug"])])
         reason = write(w.root, "reason.txt", "why")
         check("an issue outside the loop cannot be blocked by it",
@@ -396,20 +742,21 @@ def main():
         # ------------------------------------------------ no command can approve
         source = open(os.path.join(HERE, "issue_loop.py"), encoding="utf-8").read()
         check("no code path adds the approved label to an issue",
-              'labels["approved"])' not in source.replace('issues_with(labels["approved"])', ""), "relabel target")
+              not re.search(r'relabel\([^)]*,\s*(self\.)?labels\["approved"\]\)', source)
+              and '"labels": [labels["approved"]]' not in source, "relabel target")
 
         # ------------------------------------------------ configuration and failures
         w = world([issue(1, [A])], fail="HTTP 401: Bad credentials")
-        proc = w.run("next")
+        proc = w.run("labels")
         check("GitHub refusing is exit 1 with its message, and no decision is printed",
               proc.returncode == 1 and "Bad credentials" in proc.stderr and proc.stdout == "", proc.stdout)
         w = world([issue(1, [A])], config={"labelPrefix": "bad prefix"})
-        check("a label prefix with a space is refused", w.run("next").returncode == 1)
+        check("a label prefix with a space is refused", w.run("labels").returncode == 1)
         w = world([issue(1, [A])], config={"repo": "not-a-repo"})
-        check("a repo that is not owner/name is refused", w.run("next").returncode == 1)
+        check("a repo that is not owner/name is refused", w.run("labels").returncode == 1)
 
         bare = tempfile.mkdtemp(prefix="issue-loop-test-")
-        proc = subprocess.run(["python3", os.path.join(HERE, "issue_loop.py"), "next", "--project-dir", bare],
+        proc = subprocess.run(["python3", os.path.join(HERE, "issue_loop.py"), "labels", "--project-dir", bare],
                               capture_output=True, text=True)
         check("not a harness project: refused, pointing at init",
               proc.returncode == 1 and "/crystal-harness:init" in proc.stderr)
@@ -423,22 +770,27 @@ def main():
             write(w.root, ".harness/config.json", {"harness": {}})
             subprocess.run(["git", "init", "-q", w.root], capture_output=True)
             subprocess.run(["git", "-C", w.root, "remote", "add", "origin", url], capture_output=True)
-            word, facts, proc = w.next()
-            check(f"repo from the remote {url}", word == "take", proc.stderr)
+            proc = w.run("labels")
+            check(f"repo from the remote {url}", proc.returncode == 0, proc.stderr)
         w = world([issue(1, [A])])
         write(w.root, ".harness/config.json", {"harness": {}})
-        proc = w.run("next")
+        proc = w.run("labels")
         check("no remote and no configured repo: refused, naming the setting",
               proc.returncode == 1 and "harness.issueLoop.repo" in proc.stderr, proc.stderr)
         w = world([issue(1, [A])])
         env = dict(os.environ, CRYSTAL_HARNESS_GH=os.path.join(tools, "no-such-gh"), FAKE_GH_WORLD=w.path)
-        proc = subprocess.run(["python3", os.path.join(HERE, "issue_loop.py"), "next", "--project-dir", w.root],
+        proc = subprocess.run(["python3", os.path.join(HERE, "issue_loop.py"), "labels", "--project-dir", w.root],
                               capture_output=True, text=True, env=env)
         check("gh missing: refused with a sentence, not a traceback",
               proc.returncode == 1 and "GitHub CLI" in proc.stderr and "Traceback" not in proc.stderr, proc.stderr)
     finally:
         for w in worlds:
-            shutil.rmtree(w.root, ignore_errors=True)
+            for number in list(w.workers()):
+                w.run("stop", str(number), script="issue_workers.py")
+            for path in (w.root, w.root + "-worktrees", w.root + ".origin.git"):
+                shutil.rmtree(path, ignore_errors=True)
+            if os.path.exists(w.root + ".claude.log"):
+                os.remove(w.root + ".claude.log")
         shutil.rmtree(tools, ignore_errors=True)
 
     print()
