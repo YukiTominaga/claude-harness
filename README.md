@@ -24,11 +24,12 @@ its own `.harness/plans/NN-<slug>/`, which holds that plan's spec, sprints, fina
 assessment, backlog, issue logs and cost.
 
 `/crystal-harness:loop` starts plans from GitHub issues instead: each issue you
-label `harness:approved` is built as a plan on its own branch and comes back as a
-draft pull request, one at a time, repeated by Claude Code's own `/loop`, on an interval or
-at its own pace. The label is the approval the spec otherwise waits for; the next
-issue is taken once you have merged the one before, and a blocked plan ends the
-loop.
+label `harness:approved` is built as a plan in its own git worktree, by its own
+headless Claude Code session, and comes back as a draft pull request. Up to five
+are built at once, in the order GitHub's issue dependencies give: an issue
+blocked by another waits until that one's pull request is merged. The label is
+the approval the spec otherwise waits for, a blocked plan stops its own issue and
+what depends on it, and the repetition is Claude Code's own `/loop`.
 
 Full documentation — install options, configuration, the rubric, verification
 modes, resuming, and what to strip as models improve — is in

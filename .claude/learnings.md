@@ -419,3 +419,34 @@ designed to need several steps. Claude Code 2.1.330, evaluator effort `high` thr
   and that `ScheduleWakeup` belongs to its self-paced mode. Whether a plugin command can call
   `ScheduleWakeup` on its own is not documented, so the command does not depend on it.
 - Scripts tested against a fake `gh`; the command, and the hand-off to `/loop`, have not been through a real run.
+
+## 2026-12-05: the issue loop went parallel — a worktree and a session per issue (0.25.0)
+
+- **`claude --bg` needs the directory trusted interactively, per path.** Tried on 2.1.337 in a
+  hand-made worktree, in a worktree under the repository, and in the repository itself: each
+  answered `Workspace not trusted. Run claude in <path> once and accept the trust prompt`. A loop
+  that makes a new worktree per issue cannot accept a prompt per issue, so workers are
+  `claude -p "/crystal-harness:loop work <n>"`, which needs no trust and ran a plugin command in
+  a hand-made worktree here (`/crystal-harness:status`, exit 0). `--bg` cannot be combined with
+  `-p`. Agent teams do not exist in `-p`, so `teamBuild` is off inside a worker.
+- `-p` starts in manual mode: anything that would prompt is refused. The worker's permission
+  mode is therefore a required setting with no default — the human's decision, in the config.
+- GitHub's issue dependencies are plain REST: `GET issues/{n}/dependencies/blocked_by` returns
+  full issue objects (`state`, `state_reason`, `repository_url`). Called against this repository
+  it answered `[]`. "Ready" is every blocker closed with reason completed; `not_planned` releases
+  nothing.
+- **Worktrees inside `.claude/worktrees/` are swept** by Claude Code after `cleanupPeriodDays`
+  (documented for background and subagent worktrees). The loop's go beside the repository.
+- Records and logs live in `<git common dir>/crystal-harness/workers/`: one place seen from every
+  worktree, never committed, out of reach of `git clean`.
+- `plans.json` is the one file every parallel plan edits. `issue_workers.py sync` rebuilds it
+  from both sides (base's plans, then ours; ours current) instead of merging text, and the
+  plan's slug carries the issue number so two branches cannot pick the same directory.
+- A refresh runs the project's tests, not an evaluator: with n open pull requests every merge
+  would otherwise cost n-1 assessment rounds. This is the rule the protocol already states for
+  plans — what earlier plans built is held by the test suite.
+- A launch counter that only ever grows blocks the fourth honest refresh. A job is (mode, base
+  tip); a new tip starts the count again. Found by writing the test, not by a run.
+- Scripts tested with a fake `gh`, a fake `claude`, real git. The three roles of the command
+  have not been through a real run, and nothing has measured five sessions against the
+  account's usage limit.
