@@ -523,7 +523,6 @@ hook は少しだけ待つ必要もあります。Claude Code がエージェン
     "agentOptions": {                 // 任意: 各ステップのエージェントを起動するときの effort とモデル
       "contract":       { "effort": "high" },    // この2つがデフォルト。
       "contractReview": { "effort": "medium" },  // 書かなかったステップは、エージェントの定義どおりに動く
-      "build":          { "effort": "high" },    // 例。定義では xhigh
       "sprintQa":       { "model": "sonnet" }    // 例。ステップは contract、contractReview、build、revision、sprintQa、finalQa
     },
     "issueLoop": {                    // 任意。読むのは /crystal-harness:loop だけ
@@ -596,6 +595,11 @@ generator は `high`、contract をレビューする evaluator は `medium` で
 仕様をもとにした短くて型の決まった文書作りです。それを generator 本来の effort で行うと、スプリントごとに
 実装1ステップ分に近い時間がかかっていました。
 
+実装そのものは、この対象ではありません。実装は generator の `xhigh` のまま動き、デフォルトでそれを
+下げるものはなく、下の「スプリントを短くする」手段にも実装の effort を下げることは含めていません。
+作るものの品質はこの effort から来ていて、修正ラウンドが1回増えれば、effort を下げて浮いた時間より
+多くの時間がかかるからです。
+
 ### スプリントを短くする
 
 1スプリントは、contract、contract レビュー、実装、(codex レビュー、)QA という、順番に動く5つの
@@ -621,7 +625,6 @@ generator は `high`、contract をレビューする evaluator は `medium` で
 | --- | --- | --- |
 | `"browserVerification": "final"` | 毎スプリントの QA でのブラウザ操作。ラウンドの中で群を抜いて大きい部分です。スプリントの QA は `headless`、final assessment は `browser` モードで採点します。 | final assessment まで、ブラウザ専用の基準は誰も確認せず、design・originality・craft も採点されません。何にも配線されていないコントロールは、それを作ったスプリントではなく最後に見つかるので、final assessment のラウンドが増えます。 |
 | `"agentOptions": {"sprintQa": {"model": "sonnet"}}` | スプリントの QA を、より速く安い evaluator にします。API の欠陥検出の実測では、Sonnet 5.5 は Opus 5.5 と同等(3回実行で 39 件中 38 件、対して1回実行で 13 件中 13 件)で、コストは 1/3〜2/5 でした。 | この実測は、インターフェースの判断や長いビルドについては何も示していません。根拠になるのは `headless` のスプリント QA(`"final"` にしたときの形)に対してであり、`finalQa` に対してではありません。 |
-| `"agentOptions": {"build": {"effort": "high"}}` | スプリントで一番長いステップの時間。 | 難しい実装で `xhigh` が稼いでいた分の一部。`/crystal-harness:status` でスプリントごとの `revisions` を見てください。増えているなら、減らした時間が修正ラウンドに回っただけです。 |
 | `"contractReview": false` | スプリントあたりエージェント1体。レビューが修正を求めた場合は、さらに最大2体。 | すべての基準がテスト可能で、「あること」ではなく深さをカバーしているか、という確認。上限、スコープの数、既知の issue は、引き続き `validate_contract.py` が強制します。曖昧な基準は QA の段階で `not_verified` や食い違いとして表に出るので、レビューより高くつきます。 |
 
 `"final"` と `sprintQa` の Sonnet 化は、組み合わせて使う想定です。前者によってスプリントの QA が、

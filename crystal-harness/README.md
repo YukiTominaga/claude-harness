@@ -547,7 +547,6 @@ from `hooks/hooks.json` (python3 is assumed to be present).
     "agentOptions": {                 // optional: the effort and model a step's agent is spawned with
       "contract":       { "effort": "high" },    // these two are the defaults;
       "contractReview": { "effort": "medium" },  // a step left out runs as its agent's definition says
-      "build":          { "effort": "high" },    // e.g. — the definition says xhigh
       "sprintQa":       { "model": "sonnet" }    // e.g. — the steps: contract, contractReview, build, revision, sprintQa, finalQa
     },
     "issueLoop": {                    // optional; only /crystal-harness:loop reads it
@@ -624,6 +623,12 @@ Contract work is short, structured writing against a spec that already exists,
 and at the generator's own effort it was costing every sprint the time of a
 build step.
 
+The build itself is not one of them. It runs at the generator's `xhigh`, no
+default lowers it, and lowering it is not among the ways to shorten a sprint
+below: that effort is where the quality of what gets built comes from, and a
+build that needs another revision round costs more time than the lower effort
+saved.
+
 ### Making a sprint shorter
 
 A sprint is five agents one after another — contract, contract review, build,
@@ -653,7 +658,6 @@ What you can turn on, and what each costs:
 | --- | --- | --- |
 | `"browserVerification": "final"` | The browser in every sprint's QA — the largest single part of a round. Sprint QA is graded `headless`; the final assessment is graded in `browser` mode. | Until the final assessment, nobody has checked a browser-only criterion or graded design, originality or craft. A control wired to nothing is found at the end, not in the sprint that built it, so the final assessment takes more rounds. |
 | `"agentOptions": {"sprintQa": {"model": "sonnet"}}` | A faster, cheaper evaluator in sprint QA. Measured on API defect detection, Sonnet 5.5 matched Opus 5.5 (38 of 39 over three runs against 13 of 13 over one) at a third to two-fifths of the cost. | That measurement says nothing about judging an interface or a long build. It is evidence for `headless` sprint QA — which is what `"final"` gives you — and not for `finalQa`. |
-| `"agentOptions": {"build": {"effort": "high"}}` | Time in the longest step of a sprint. | Some of what `xhigh` buys on a hard implementation. Watch `revisions` per sprint in `/crystal-harness:status`: if it rises, the time went into revision rounds instead. |
 | `"contractReview": false` | One agent per sprint, and up to two more when a review asks for changes. | The check that every criterion is testable and covers depth rather than presence. `validate_contract.py` still enforces the cap, the scope size and the known issues. A vague criterion then surfaces in QA, as a `not_verified` or as a dispute, which costs more than the review did. |
 
 `"final"` and a Sonnet `sprintQa` are meant to go together: the first makes

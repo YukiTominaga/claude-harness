@@ -166,10 +166,10 @@ asks for it. It sets the `effort` and `model` a step's agent is spawned with,
 per step: `contract`, `contractReview`, `build`, `revision`, `sprintQa`,
 `finalQa`. Without it, contract drafting runs at `high` effort and contract
 review at `medium`, and everything else as the agent definitions say (the
-generator at `xhigh`). `"build": {"effort": "high"}` and
-`"sprintQa": {"model": "sonnet"}` are the two entries that shorten a sprint
-most; both trade away some of what the defaults buy, so they are the human's to
-choose. `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/round.py" settings` prints what a
+generator at `xhigh`). **The build stays at `xhigh`: never propose lowering
+it**, and do not write a `build` entry unless the human dictates one.
+`"sprintQa": {"model": "sonnet"}` is the entry that shortens a sprint most; it
+trades away some of what the default buys, so it is the human's to choose. `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/round.py" settings` prints what a
 config resolves to and refuses one it cannot read — run it after writing the
 config, and fix what it refuses before going on.
 
