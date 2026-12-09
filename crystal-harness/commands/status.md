@@ -46,7 +46,9 @@ subject from `git log -1 --format=%s`), and whether the working tree is clean.
 
 If `browserVerification` is `false`, add one line: this run grades in headless
 mode, so design, originality and craft are not assessed and browser-only criteria
-are not checked. A reader scanning a column of passes has to be able to see what
+are not checked. If it is `"final"`, add one line: sprints are graded headless and
+only the final assessment looks at the interface, so until a final round has
+passed, nothing a browser would show has been checked. A reader scanning a column of passes has to be able to see what
 those passes covered.
 
 If `phase` is `blocked`, print `blockedReason` in full, first, before anything else.

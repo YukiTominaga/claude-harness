@@ -83,6 +83,7 @@ The `harness` block, with these defaults, is part of what you show:
     "useEvaluator": true,
     "contextReset": true,
     "browserVerification": false,
+    "contractReview": true,
     "codexReview": "auto",
     "parallelEvaluation": false,
     "reproduceBlockingIssues": true,
@@ -144,6 +145,34 @@ intend to ship from. **Say so when you show the config** if the project you dete
 has a frontend dev command, because that is exactly where the default costs the most
 coverage — and ask the human rather than flipping it yourself.
 
+There is a setting between the two: **`"final"`**. Sprint QA runs headless and the
+final assessment drives the interface. It is the choice for a project whose
+interface matters and whose sprints are taking too long: the browser is the
+largest part of a QA round, and this pays for it once instead of in every sprint.
+What it costs: a control wired to nothing, and anything about design, originality
+or craft, is found at the end rather than in the sprint that built it — so the
+final assessment takes more rounds. Offer it alongside `true` when the project
+has a frontend, and say both halves.
+
+`contractReview` defaults to `true`: an evaluator reviews every sprint contract
+before anything is built. Set to `false`, a contract is checked by
+`validate_contract.py` — the criterion cap, the scope items, the known issues —
+and reviewed by nobody, which saves one agent per sprint and gives up the check
+that the criteria are testable and cover depth rather than presence. Leave it on
+unless the human asks; when they do, say what it gives up.
+
+`harness.agentOptions` is not part of what you show or write unless the human
+asks for it. It sets the `effort` and `model` a step's agent is spawned with,
+per step: `contract`, `contractReview`, `build`, `revision`, `sprintQa`,
+`finalQa`. Without it, contract drafting runs at `high` effort and contract
+review at `medium`, and everything else as the agent definitions say (the
+generator at `xhigh`). `"build": {"effort": "high"}` and
+`"sprintQa": {"model": "sonnet"}` are the two entries that shorten a sprint
+most; both trade away some of what the defaults buy, so they are the human's to
+choose. `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/round.py" settings` prints what a
+config resolves to and refuses one it cannot read — run it after writing the
+config, and fix what it refuses before going on.
+
 `codexReview` defaults to `"auto"`: run an independent review of each round's diff
 with the `codex` plugin ([openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc))
 when it is installed and authenticated, and skip it silently when it is not. `true`
@@ -190,7 +219,7 @@ Report each of these as a checked line, and do not paper over a failure:
   (`harness/<slug>`), because the loop commits continuously. Later plans go on
   committing to whatever branch is checked out when they start; a branch per plan
   is the human's to make before running `/crystal-harness:plan`.
-- **Playwright MCP** — **only when `browserVerification` is `true`.** Call
+- **Playwright MCP** — **only when `browserVerification` is `true` or `"final"`.** Call
   `browser_navigate` against `about:blank`, then `browser_close`. If it fails,
   report the exact error and tell the human the evaluator will run in degraded mode
   (visual and interaction criteria will come back `not_verified`, never `pass`, and

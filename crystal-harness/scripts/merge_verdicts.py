@@ -41,6 +41,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import plan_paths as pp  # noqa: E402
+import settings  # noqa: E402
 import validate_verdict as vv  # noqa: E402 - the verdict schema lives there; reuse, do not restate
 
 SCORE_KEYS = vv.SCORE_KEYS
@@ -96,13 +97,16 @@ def read_json(path):
         return json.load(f)
 
 
-def required_lenses(project_dir):
-    """The lenses this run is configured to have. `screen` exists only with the browser on."""
+def required_lenses(project_dir, kind):
+    """The lenses this round is configured to have. `screen` exists only where the browser is used.
+
+    `kind` is "sprint" or "final": with `browserVerification: "final"` a sprint
+    round is graded headless and a final round is not, so the round decides.
+    """
     try:
-        harness = read_json(os.path.join(project_dir, ".harness", "config.json"))["harness"]
-        browser = harness.get("browserVerification") is True
-    except Exception as exc:  # noqa: BLE001
-        raise SystemExit(f"merge_verdicts: cannot read harness.browserVerification from config.json: {exc}")
+        browser = settings.browser_wanted(settings.read_harness(project_dir), kind)
+    except settings.ConfigError as exc:
+        raise SystemExit(f"merge_verdicts: {exc}")
     return ["tests", "api", "screen", "code"] if browser else ["tests", "api", "code"]
 
 
@@ -512,7 +516,7 @@ def main():
         "round": args.round,
         "commit": commit,
     }
-    lenses = required_lenses(project_dir)
+    lenses = required_lenses(project_dir, expect["phase"])
     owner = criteria_owner(lenses)
     headless = "screen" not in lenses
 

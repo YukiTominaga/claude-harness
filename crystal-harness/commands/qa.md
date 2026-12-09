@@ -36,6 +36,7 @@ Target, from `$1`:
 3. Spawn a **fresh `harness-evaluator`** with the file paths and the target
    directory. Give it no summary of what the code does. It reads
    `harness.browserVerification` itself and picks its verification mode from it —
+   with `"final"`, headless for a sprint and the browser for `final` —
    do not tell it which mode to use, and do not override the config for one run
    without saying so in the journal.
 4. If the evaluator handed `qa.md` or `verdict.json` back in its final response

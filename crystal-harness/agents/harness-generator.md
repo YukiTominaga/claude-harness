@@ -35,6 +35,9 @@ Always: `.harness/config.json`, `<plan>/spec.md`, `<plan>/state.json`,
 contract (see below).
 When building: `<plan>/sprints/NN/contract.md`, including any `[amendment]`
 items in its review block — they supersede the drafted wording of the same id.
+A contract with no review block was checked by a script and reviewed by nobody
+(`harness.contractReview: false`): it is the contract as drafted, and it is
+accepted.
 When revising: also `<plan>/sprints/NN/qa.md` and `verdict.json`.
 
 You may have no memory of earlier sprints. That is expected — the files are the

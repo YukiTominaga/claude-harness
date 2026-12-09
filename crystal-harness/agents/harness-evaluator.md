@@ -306,6 +306,17 @@ mean. Record it in `environment.verificationMode` and state it in the first line
   `browser` mode; do everything below. If Playwright MCP is unreachable you are in
   `degraded` mode — say so at the top of `qa.md` with the exact error, and never
   return `pass`.
+- **`"final"` → it depends on what you are grading.** The human chose to pay for
+  the browser once, where the whole product is assessed, rather than in every
+  sprint. In **sprint QA** (`phase: "sprint"`) this is `false`: you are
+  `headless`, you do not call a Playwright tool, and nothing is broken. In the
+  **final assessment** (`phase: "final"`) it is `true`: `browser` if Playwright
+  responds, `degraded` if it does not. In the final assessment you are then the
+  first to look at the interface at all — every sprint's browser-only criteria
+  went unchecked and no sprint graded design, originality or craft — so do not
+  take a sprint's pass as evidence about anything only a browser can see.
+- **Anything else** is a config you cannot read. Do not guess a mode: fail the
+  round with one blocking issue quoting the value.
 
 Never relabel a `degraded` round as `headless`. The config said a browser was
 wanted; reporting the failure to get one as a setting is how a broken environment

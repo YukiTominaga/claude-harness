@@ -174,7 +174,8 @@ Score `productDepth` and `functionality` from what you could drive.
 
 ## `screen` lens — the product through its interface
 
-Only exists when `harness.browserVerification` is `true`. Follow the evaluator's
+Only exists in a round where a browser was asked for: `harness.browserVerification`
+is `true`, or it is `"final"` and this is the final assessment. Follow the evaluator's
 "Establish the verification mode" and "Exercise the application like a user" steps
 in full, including confirming each write outside the UI yourself. You own the
 criteria: every one is performed through the interface.

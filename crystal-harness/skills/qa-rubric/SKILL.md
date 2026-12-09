@@ -36,9 +36,22 @@ ran in is recorded in every verdict and it changes what a `pass` is allowed to m
 
 | `environment.verificationMode` | When | `overall: "pass"` |
 | --- | --- | --- |
-| `browser` | `browserVerification: true` and Playwright MCP responded | allowed, all six thresholds apply |
-| `headless` | `browserVerification: false` | allowed, but three dimensions are waived and browser-only criteria go unchecked |
-| `degraded` | `browserVerification: true` and Playwright MCP did **not** respond | **never** |
+| `browser` | a browser was asked for in this round, and Playwright MCP responded | allowed, all six thresholds apply |
+| `headless` | no browser was asked for in this round | allowed, but three dimensions are waived and browser-only criteria go unchecked |
+| `degraded` | a browser was asked for in this round, and Playwright MCP did **not** respond | **never** |
+
+Whether a browser was asked for depends on the setting and on the round:
+
+| `browserVerification` | Sprint QA | Final assessment |
+| --- | --- | --- |
+| `true` | asked for | asked for |
+| `false` | not asked for | not asked for |
+| `"final"` | **not asked for** — `headless` | **asked for** — `browser`, or `degraded` |
+
+`"final"` spends the browser where the whole product is graded and keeps it out
+of every sprint. What it costs is stated, not hidden: until the final assessment
+nobody has checked a browser-only criterion or graded design, originality or
+craft, so that assessment is where a control wired to nothing is first found.
 
 The distinction between `headless` and `degraded` is the whole point and it is not
 a technicality: **headless is verification somebody chose not to run; degraded is
@@ -47,7 +60,7 @@ coverage it was configured to have. Two consecutive `degraded` verdicts stop the
 loop; `headless` verdicts never do, because nothing is broken.
 
 Never set `degraded: true` to excuse a browser you did not try to use in `headless`
-mode, and never report `headless` when `browserVerification` was `true`.
+mode, and never report `headless` in a round where a browser was asked for.
 
 ## Thresholds
 
@@ -400,7 +413,7 @@ JSON Schema (draft 2020-12):
       "required": ["verificationMode", "playwrightAvailable", "degraded"],
       "additionalProperties": false,
       "properties": {
-        "verificationMode": { "enum": ["browser", "headless", "degraded"], "description": "browser = configured and working; headless = browserVerification is false; degraded = browserVerification is true but Playwright did not respond" },
+        "verificationMode": { "enum": ["browser", "headless", "degraded"], "description": "browser = asked for in this round and working; headless = not asked for in this round (browserVerification is false, or \"final\" in sprint QA); degraded = asked for in this round but Playwright did not respond" },
         "playwrightAvailable": { "type": "boolean" },
         "degraded": { "type": "boolean", "description": "true if and only if verificationMode is degraded" },
         "degradedReason": { "type": ["string", "null"] },
@@ -478,8 +491,9 @@ there are two issues, never one that came back.
 
 ## Headless mode
 
-`harness.browserVerification` is `false`. Nobody expected a browser, so nothing is
-broken and nothing is hidden — but the verdict must be explicit about what it did
+`harness.browserVerification` is `false`, or it is `"final"` and this is sprint QA.
+Nobody expected a browser in this round, so nothing is broken and nothing is
+hidden — but the verdict must be explicit about what it did
 not look at.
 
 Set `verificationMode: "headless"`, `playwrightAvailable: false`, `degraded: false`,
@@ -509,7 +523,9 @@ size of what was skipped rather than a bare pass.
 
 ## Degraded mode
 
-`harness.browserVerification` is `true` and Playwright MCP is unreachable. This is a
+A browser was asked for in this round — `harness.browserVerification` is `true`, or
+it is `"final"` and this is the final assessment — and Playwright MCP is
+unreachable. This is a
 broken environment, not a configuration, and the difference must survive into the
 verdict.
 

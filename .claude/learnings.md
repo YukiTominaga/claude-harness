@@ -454,3 +454,38 @@ designed to need several steps. Claude Code 2.1.330, evaluator effort `high` thr
 - Scripts tested with a fake `gh`, a fake `claude`, real git. The three roles of the command
   have not been through a real run, and nothing has measured five sessions against the
   account's usage limit.
+
+## 2026-12-09: a sprint took too long — what was changed, and what nobody has measured (0.26.0)
+
+The human's complaint was the length of one sprint, with `browserVerification: true`,
+`parallelEvaluation`, `codexReview` and `teamBuild` all off. They accepted changes that
+trade quality for time and asked for the orchestrator's steps to be bundled.
+
+- **A sprint is five sequential agents, and three of them were not the build.** Contract
+  draft at the generator's `xhigh`, contract review at `high`, then the build, then QA
+  with the browser. Contract work now defaults to `high`/`medium`
+  (`harness.agentOptions`); everything else is opt-in: `browserVerification: "final"`,
+  `contractReview: false`, per-step effort and model.
+- **`"final"` reuses the headless machinery instead of adding a "light" rubric.** A
+  sprint under it is an ordinary `headless` verdict, so `validate_verdict.py` needed no
+  change. `merge_verdicts.py` did: it decided the lenses from the config alone and now
+  needs the kind of round.
+- **A setting read in prose by three readers is three settings.** `settings.py` is the
+  one place that says which rounds use a browser, and it refuses a value it cannot read
+  rather than treating it as "no browser".
+- **`round.py after-qa` records what a verdict said; it does not move the run.** Phase,
+  revisions, handoff and what happens next stay with the orchestrator. The script does
+  the arithmetic of the stopping rules and prints `STOP:` — the rules were "not
+  advisory" in prose and are now not arguable.
+- **A verdict's `round` is not a safe stale-check.** The schema says "revision number
+  for a sprint", which an evaluator may start at 0 or 1, so `after-qa` rejects a verdict
+  by phase and sprint only. A verdict left over from the previous round of the same
+  sprint is still not detected by anything.
+- **Not measured.** No real run has been through 0.26.0. The time saved by any of this is
+  an estimate; `ledger.py report` now has a per-step table and a wall-clock split so the
+  next run can show it. Whether a plugin command's Agent call accepts `effort` and
+  `model` was read from the tool's schema in one session, not observed in a run — the
+  command says to spawn without them, and journal it, when the parameter is absent.
+- **Left for later, on purpose:** drafting sprint N+1's contract while sprint N is being
+  graded (the known-issues list is not final until N's verdict is recorded), and grading
+  in a worktree while the next build starts (a fail would have to be merged back).

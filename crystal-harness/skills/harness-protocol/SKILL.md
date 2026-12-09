@@ -209,8 +209,8 @@ assessment asks whether what the plan's `spec.md` described actually exists.
 | `*/diagnosis/<issue id>/` | **`harness-investigator` only**, in the diagnose workflow | generator (read-only) |
 | `*/qa.md`, `*/verdict.json`, `*/screenshots/` | **evaluator only** — or, in parallel evaluation, `scripts/merge_verdicts.py` run by the orchestrating command | generator (read-only) |
 | `*/lenses/` | **evaluator only**, one lens or one reproduction per agent | `merge_verdicts.py`; generator never |
-| `state.json`, `handoff.md`, `journal.md` | the orchestrating command | everyone |
-| `ledger.jsonl` | the `SubagentStop` hook, and `scripts/ledger.py append` for codex reviews | `/crystal-harness:status`, via `scripts/ledger.py report` |
+| `state.json`, `handoff.md`, `journal.md` | the orchestrating command — which runs `scripts/round.py` for the mechanical part: a round's verdict summary and `repeatedIssueFingerprints` in `state.json`, and the journal entries for a round's evidence and its verdict | everyone |
+| `ledger.jsonl` | the `SubagentStop` hook, and `scripts/ledger.py append` for codex reviews (run by `round.py before-qa`) | `/crystal-harness:status`, via `scripts/ledger.py report` |
 
 The generator writing its own verdict is the single failure that destroys the whole
 design, so this table is enforced by a `PreToolUse` hook, not just by instruction:
@@ -382,8 +382,8 @@ anything else that ran during the run (a workflow agent with no agent type, a
 teammate, an Explore call) — those cost tokens too, and a ledger that dropped them
 would understate the run.
 
-A codex review is not an agent and fires no hook. Record it yourself, with the
-wall time you measured:
+A codex review is not an agent and fires no hook. `round.py before-qa`, which
+runs the review, records it with the wall time it measured, through
 
 ```
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py" append --agent codex-review --duration-ms <ms>
@@ -391,6 +391,15 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py" append --agent codex-review --
 
 `append` takes the phase, sprint and round from `state.json` and refuses any agent
 role, because those are the hook's to record.
+
+`ledger.py report` also says where the run's elapsed time went. Its "By step"
+table has one row per phase and agent — a generator drafting contracts, an
+evaluator reviewing them, the build, the QA — slowest first, which is the table
+to read when a sprint takes too long. Its "Wall clock" line splits the elapsed
+time into time inside agents (agents that ran side by side counted once) and
+time between them: the orchestrating session's own turns and the scripts it
+runs. A gap of more than thirty minutes is a pause — a block, a session that
+ended — and is left out.
 
 If an entry has `"tokens": null`, the transcript could not be read; `report` counts
 such calls and says so. That is a finding to pass on to the human, not a number to
@@ -622,6 +631,9 @@ Append-only. Never rewrite prior entries. One entry per event a human would want
 reconstruct later: phase transitions, contract accept/reject with the reason,
 verdicts with scores, revisions, escalations, human decisions, and configuration
 changes. Include the round's tokens and duration, taken from `ledger.py report`.
+`round.py before-qa` and `round.py after-qa` write the entries for a round's
+evidence and for its verdict — scores, blocking issues, ledger figures — so
+those are not written a second time by hand.
 
 ```markdown
 ## 2026-08-09T12:34:56Z — sprint 01 — verdict: fail (weighted 2.8)
