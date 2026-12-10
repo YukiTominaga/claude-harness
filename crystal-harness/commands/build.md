@@ -74,6 +74,60 @@ they decided, set `phase` back to the value implied by the current state, clear
 should normally be cleared only alongside a change the human made — say so if the
 working tree is unchanged since the block.
 
+## What the config asks for — read it once, from the script
+
+Three settings decide how each step is run. Do not work them out from
+`config.json` yourself:
+
+```
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/round.py" settings
+```
+
+It prints one JSON object. Run it before the first step of this command, and again
+whenever you no longer have its output in front of you (after a resume, or once
+the conversation has been compacted). Exit 1 means `config.json` says something
+that cannot be read — a misspelt `browserVerification`, an unknown step under
+`agentOptions`: print the line and stop. A setting you guessed at is a round that
+measured something other than what the human configured.
+
+- **`browser.sprint` and `browser.final`** — whether a sprint QA round, and a final
+  round, use the browser. `harness.browserVerification` is `true` (both), `false`
+  (neither) or `"final"`: the interface is driven through Playwright in the final
+  assessment only, and sprint QA grades headless. An evaluator reads the setting
+  itself and applies the same rule — you do not tell it which mode to use — but
+  the `evaluate` workflow has no access to files: pass it this value as
+  `browser`. It is also what your report block says a round was configured for.
+- **`contractReview`** — `false` means a sprint contract is checked by
+  `validate_contract.py` and reviewed by nobody (step 2 of the sprint loop).
+- **`agentOptions`** — for each step that spawns an agent, the `effort` and `model`
+  to spawn it with. The steps are `contract` (a generator drafting or revising a
+  contract), `contractReview` (an evaluator reviewing one), `build` (the first
+  build of a sprint), `revision` (a generator working blocking issues, in a sprint
+  or in the final assessment), `sprintQa` and `finalQa` (an evaluator grading a
+  round). **Pass what the step's entry holds as the Agent tool's `effort` and
+  `model` parameters, and pass nothing it does not hold** — an empty entry means
+  the agent runs as its definition says. These are the human's settings, not a
+  judgement of yours: never raise or lower one because a step looks easy or hard.
+  If the Agent tool in this session has no such parameter, spawn without it and
+  say so once in the journal. The planner, a splitting generator, the builders of
+  a team build and the agents of a workflow are not on this list and run as
+  defined.
+
+## Spend turns on decisions, not on bookkeeping
+
+Every turn you take re-reads this whole conversation, and a sprint has many
+steps that decide nothing. Two rules keep them from adding up:
+
+- **`scripts/round.py` does the mechanical work around a QA round**, in two
+  commands — `before-qa` and `after-qa`, described under "Before the evaluator"
+  and "After the evaluator" below. Do not run the scripts they wrap one by one.
+- **Tool calls that do not depend on each other go in one message.** At a phase
+  boundary that is usually the edit of `state.json`, the rewrite of `handoff.md`
+  and the journal entry — and a script, when its result does not change what you
+  write. Two things never go in the same message as what they depend on: an agent
+  is spawned in a message *after* the one that set `phase` and `currentRound`, and
+  after the one that gathered the files it will be handed.
+
 ## One builder at a time, unless a split plan says otherwise
 
 Each build, contract and revision step below spawns one agent and waits for it.
@@ -182,115 +236,127 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/returned_files.py" notes-path <round dir>
 prints `build-notes.md` when it exists, otherwise the legacy `report.md`, and exits
 1 when there is neither. When both exist, the legacy file is ignored — it is older.
 
-## The codex review step
+## Before the evaluator
 
-Read `harness.codexReview`. When it is `"auto"` (the default) or `true`, run an
-independent review of the round's diff after the generator finishes and **before**
-the evaluator is spawned, so the evaluator finds it as one more file in its round
-directory:
+The evaluator is handed three pieces of evidence about the generator's diff, none
+of which either agent may write. Gather them in **every round, in both evaluation
+modes**, after the generator has finished and before any evaluator is spawned —
+with one command, which runs the three at the same time:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/codex_review.py" \
-  --out <plan>/sprints/NN/codex-review.md \
-  --scope branch --base <the commit the round started from> \
-  [--required]
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/round.py" before-qa \
+  --round-dir <plan>/sprints/NN --base <the commit the round started from>
 ```
 
 The base is the commit this round started from: the previous sprint's `commit` for
 a sprint, the previous final round's `commit` for a final round, and
-`lastGoodCommit` when neither exists. Getting it wrong makes codex review the wrong
-diff, which is worse than not running it — check it against `git log --oneline`
-before you run.
+`lastGoodCommit` when neither exists. Getting it wrong makes all three examine the
+wrong diff, which is worse than not running them — check it against
+`git log --oneline` before you run.
 
-Exit codes are the whole interface, and they mean exactly one thing:
-**`codex-review.md` holds a review of this round's diff if and only if the script
-exits 0.** On any other outcome it removes the file first, including a leftover
-from an earlier round in the same directory — so you never have to reason about
-whether the file you see belongs to this round.
+What it gathers, and what each line it prints means:
 
-**0** — written; journal it and carry on. **3** — the codex plugin is not
-installed, not authenticated, or broken; this is not a failure. Say one line about
-it and continue to the evaluator. **1** — codex was available and the review
-failed; journal the reason and continue to the evaluator anyway. A missing second
-opinion never blocks a round, because the evaluator, not codex, decides the
-verdict.
+- **`codex-review.md`** — an independent review of the diff by a model that is not
+  Claude, when `harness.codexReview` is `"auto"` (the default) or `true`. The file
+  holds a review of this round's diff **if and only if** the review succeeded: on
+  any other outcome the script removes it first, a leftover from an earlier round
+  in the same directory included. "Not available" means the codex plugin is not
+  installed or not authenticated — not a failure. "FAILED" means codex was there
+  and the review did not complete — with `harness.codexReview: true`, an
+  unavailable codex is reported this way too, for a human who wants to know it did
+  not run. Neither blocks the round: the evaluator, not codex, decides the
+  verdict. The script records the review's wall time in the ledger; it carries no
+  token count, because that cost is not reported back.
+- **`test-changes.json`** — what the round did to the project's tests. The
+  evaluator leans on the suite, and the generator wrote it. A report that says
+  `weakened` is the evaluator's to judge, not yours. "No report" means git could
+  not produce the diff: the script has removed any earlier report.
+- **`rules-to-check.json`** — the project rules (`.harness/rules.json`, each from a
+  defect that came back, each approved by the human through
+  `/crystal-harness:rules`) whose trigger this round's diff hits. Usually none.
 
-Pass `--required` only when `harness.codexReview` is `true`, which turns an
-unavailable codex into exit 1 for a human who wants to know it did not run.
+It always exits 0 unless it could not run at all, and it writes its own journal
+entry — do not add another for the same facts. In a final round whose base is
+already everything outside `.harness/` — the usual case on an assessment's first
+round, where every diff was examined in its own sprint — it gathers nothing and
+says so.
 
-This step is skipped entirely when `harness.codexReview` is `false`.
+Do not read `codex-review.md` yourself, do not summarise any of the three to
+anyone, and do not act on their findings. They are the evaluator's input. An
+orchestrator that relays review findings into the generator has just made the
+generator revise against an ungraded opinion. Their consequences are enforced
+where they matter: `after-qa` validates the verdict against each file that
+exists.
 
-It is the one component you record by hand, because it is not an agent and fires
-no hook — measure its wall time and run
+## After the evaluator
+
+When the evaluator has written `verdict.json` — or `merge_verdicts.py` has, in
+parallel evaluation, or you have placed one the evaluator handed back ("A file an
+agent handed back") — one command does everything that follows mechanically from
+it:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py" append --agent codex-review --duration-ms <ms>
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/round.py" after-qa --round-dir <plan>/sprints/NN
 ```
 
-It carries no token count, because that cost is not reported back to you. The
-point of the ledger is to make "is this component still worth its
-cost" answerable, and a component exempt from it is a component nobody can strip.
+- **Exit 2 — the verdict was rejected, and nothing was recorded.** It printed
+  `REJECTED` and the exact violations: the `qa-rubric` schema; a pass with
+  blocking issues, failed criteria, a below-threshold score or a `degraded` mode;
+  the extra conditions a `headless` pass has to meet; a pass carried across a
+  suite this round weakened (`test-changes.json`); a triggered rule the verdict
+  does not account for (`rules-to-check.json`); a report from the human it does
+  not answer for, or a pass while one is still `present`
+  (`reported-issues.json`); or a verdict that belongs to another sprint or phase.
+  Send the verdict back **once** for correction with that exact list, then run
+  `after-qa` again. A malformed verdict must not be interpreted generously, and
+  you do not check it against the schema yourself. In parallel evaluation there
+  is no single evaluator to send it back to: relaunch the workflow once with the
+  list added to its args as `"correction": "<the exact list>"`, merge again, and
+  escalate if it is still rejected.
+- **Exit 0 — recorded.** It has, in this order:
+  1. appended the verdict's issues, and a line for the round itself, to
+     `<plan>/issues.jsonl` (`rules.py record`) — the next round overwrites the
+     verdict, and a round that raised nothing must still be on record as having
+     cleared the one before it;
+  2. appended what the evaluator found for each report from the human
+     (`reported_issues.py record`): `fixed` resolves it, `present` leaves it open
+     as one of the round's blocking issues, `returned` sends it back to the human;
+  3. recorded the proposals agents left in `<round dir>/proposals/`
+     (`backlog.py collect`) as waiting for a human. `REJECTED` lines there mean a
+     proposals file was malformed: they never block a round, and you never repair
+     or retype one;
+  4. appended the round's summary — verdict, verification mode, the six scores,
+     blocking count, commit, and for a final round its `assessment` — to the
+     sprint's `verdicts` in `state.json`, or to `finalRounds`. That copy is not
+     optional bookkeeping: the next round overwrites `verdict.json` and `qa.md`
+     in place, so a mode left uncopied is gone;
+  5. updated `repeatedIssueFingerprints`: on a fail, every blocking issue id is
+     counted once more and ids that did not recur are dropped; on a pass the
+     counts are cleared;
+  6. printed the round's report and appended it to the journal.
 
-Do not read `codex-review.md` yourself, do not summarise it to the evaluator, and
-do not act on its findings. It is the evaluator's input. An orchestrator that
-relays review findings into the generator has just made the generator revise
-against an ungraded opinion.
+**What it does not do is move the run.** `phase`, `currentRound`, the sprint's
+`status`, `revisions` and `commit`, the handoff, and every decision about what
+happens next are yours — see "Branch on the verdict".
 
-## The test-changes step
+Two kinds of line in its output are instructions, not information:
 
-The evaluator leans on the project's test suite, and the generator wrote it. So
-before any evaluator is spawned, in every round and in both evaluation modes,
-record what the round did to the tests:
+- `STOP: <reason>` — a stopping rule holds. Escalate as "Stopping rules" says. The
+  script did the arithmetic so that it cannot be argued with; do not start
+  another round past a `STOP`.
+- `DIAGNOSE: <issue id>` — the issue has come back once and
+  `harness.diagnoseRecurringIssues` is on: run "Diagnosing a recurring issue"
+  before the next revision.
 
-```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/test_changes.py" \
-  --base <the commit the round started from> \
-  --out <plan>/sprints/NN/test-changes.json
-```
-
-The base is the same commit you gave the codex review. Exit 0 means the report was
-written — whether or not it says `weakened`; journal a weakened report in one line
-and carry on, because judging it is the evaluator's job, not yours. Exit 1 means
-git could not produce the diff: the script has removed any earlier report, so say
-one line about it and continue without one.
-
-Like `codex-review.md`, this file is evidence about the generator's diff that
-neither agent may write, and you do not summarise it to anyone. Its consequence is
-enforced where it matters: whenever the file exists, validate the round's verdict
-with `--test-changes` (below), which rejects a pass carried from an earlier round
-on the strength of a suite this round weakened.
+If a line says one of the three records `FAILED`, run that script by hand before
+going on — the verdict was valid, and what it said must not be lost.
 
 ## Project rules
 
-`.harness/rules.json` holds checks this project's evaluators have learned to make —
-each from a defect that came back, each approved by the human through
-`/crystal-harness:rules`. Two mechanical steps keep that memory working, in every
-round and in both evaluation modes:
-
-- **Before the evaluator**, after the test-changes step and with the same base:
-
-  ```
-  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rules.py" match \
-    --base <the commit the round started from> \
-    --out <plan>/sprints/NN/rules-to-check.json
-  ```
-
-  It writes the rules whose trigger this round's diff hits — usually none. Exit 1
-  means it could not read the diff or the rules file: it has removed any earlier
-  list; say one line and continue without one. Whenever the file exists, add
-  `--rules <that file>` to the `validate_verdict.py` call, which rejects a verdict
-  that does not account for every rule on the list.
-- **After a verdict validates**, pass or fail:
-
-  ```
-  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rules.py" record <plan>/sprints/NN/verdict.json
-  ```
-
-  The next round overwrites that verdict; this appends its issues to
-  `<plan>/issues.jsonl`, together with one line for the round itself, so that a
-  round which raised nothing is still on record as having cleared the one before
-  it. Run it for every validated verdict, a clean pass included.
-  `/crystal-harness:rules` and `rules.py issues` both read that log.
+`.harness/rules.json` holds checks this project's evaluators have learned to make.
+`before-qa` matches them against each round's diff and `after-qa` holds the
+verdict to them and keeps the issue log they are proposed from; `rules.py carry`
+hands unresolved issues to each sprint's contract (step 1 of the sprint loop).
 
 You never write a rule, the list, or the log yourself. When the run ends — done or
 blocked — print the first line of `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rules.py"
@@ -315,18 +381,20 @@ Three mechanical steps are yours:
 
 - **Collect what agents proposed.** An agent that finds the spec silent or
   contradictory does not build past its contract; it leaves a proposal in
-  `<round dir>/proposals/`. After a sprint's contract is accepted, and after every
-  validated verdict (right after `rules.py record`), run
+  `<round dir>/proposals/`. After every validated verdict `round.py after-qa`
+  collects them. After a sprint's contract is accepted there is no verdict yet,
+  so run
 
   ```
   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/backlog.py" collect <round dir>
   ```
 
-  It records each new proposal as waiting for a human. Exit 2 means a proposals
-  file was malformed: print its `REJECTED` lines, journal them, and carry on — a
-  proposal that could not be read never blocks a round, and you never repair or
-  retype one. Do not act on a proposal, do not hand one to any agent, and do not
-  stop the run for one: the round goes on against the contract it has.
+  yourself. Either way each new proposal is recorded as waiting for a human.
+  Exit 2 from `collect` means a proposals file was malformed: print its
+  `REJECTED` lines, journal them, and carry on — a proposal that could not be
+  read never blocks a round, and you never repair or retype one. Do not act on a
+  proposal, do not hand one to any agent, and do not stop the run for one: the
+  round goes on against the contract it has.
 - **Write approved items into the spec** before each sprint is contracted — step 0
   of the sprint loop. Approving is the human's decision and writing it in is
   yours to time, and the two are apart on purpose: an item the human **held** is
@@ -370,20 +438,13 @@ a result yourself, and you never decide that one is fixed.
   mid-sprint.
 - **Whenever the file exists in a round directory**, give its path to every
   generator that builds or revises in that directory, and to the evaluator — as a
-  path, never as your summary — and add `--reported <that file>` to the
-  `validate_verdict.py` call. The validator rejects a verdict that does not say of
-  every handed report whether it is `fixed`, `present` or `returned`, and rejects
-  a pass while one is `present`.
-- **After a verdict validates**, pass or fail, right after `rules.py record`:
-
-  ```
-  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/reported_issues.py" record <round dir>/verdict.json
-  ```
-
-  It appends what the evaluator found for each report. `fixed` resolves it;
-  `present` leaves it open, and it is one of the round's blocking issues, so the
-  normal fail path deals with it; `returned` sends it back to the human and it is
-  not handed over again.
+  path, never as your summary. `round.py after-qa` finds the file by itself: it
+  rejects a verdict that does not say of every handed report whether it is
+  `fixed`, `present` or `returned`, and rejects a pass while one is `present`.
+- **After a verdict validates**, pass or fail, `after-qa` appends what the
+  evaluator found for each report. `fixed` resolves it; `present` leaves it open,
+  and it is one of the round's blocking issues, so the normal fail path deals
+  with it; `returned` sends it back to the human and it is not handed over again.
 - **When the run ends**, done or blocked, print the first line of
   `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/reported_issues.py" list`. If any report
   was returned, say so in one line and point at `/crystal-harness:issue`.
@@ -392,7 +453,8 @@ a result yourself, and you never decide that one is fixed.
 
 When `harness.diagnoseRecurringIssues` is `true` and a blocking issue's count in
 `repeatedIssueFingerprints` has just reached **2** — the generator fixed it once and
-it came back — do not spawn the next generator on a guess. Run the plugin's
+it came back; `round.py after-qa` prints a `DIAGNOSE:` line for it — do not spawn
+the next generator on a guess. Run the plugin's
 `diagnose` workflow first, once per such issue, one issue at a time:
 
 ```json
@@ -431,8 +493,8 @@ It costs eight agents per issue. That is the price of not spending a third revis
 
 When `harness.parallelEvaluation` is `true`, the "evaluate" step of a sprint round
 and of a final round is this procedure instead of a single evaluator. Everything
-before it (context reset, codex review, test changes) and after it (validating the
-verdict, summarising it into `state.json`, branching) is unchanged.
+before it (`round.py before-qa`, the context reset) and after it (`round.py
+after-qa`, branching) is unchanged.
 
 1. **Clear the lens directory**: `rm -rf <round dir>/lenses`. A lens file left from
    the previous round in the same directory must not be there to be read as this
@@ -465,8 +527,11 @@ verdict, summarising it into `state.json`, branching) is unchanged.
    - `phase` is `"sprint"` or `"final"`; `sprint` is the sprint index, or `null`.
    - `round` is the number the verdict will carry — the same value you pass to
      the merge in step 4.
-   - `browser` is `harness.browserVerification`; `reproduce` is
-     `harness.reproduceBlockingIssues` (default `true`).
+   - `browser` is what `round.py settings` printed for this kind of round —
+     `browser.sprint` in a sprint, `browser.final` in the final assessment —
+     never `harness.browserVerification` read by you: with `"final"` the two
+     differ, and `merge_verdicts.py` expects the lenses that value implies.
+     `reproduce` is `harness.reproduceBlockingIssues` (default `true`).
    - `recheck` is `null` on a first evaluation. On a re-check give
      `previousCommit`, and `previousRoundDir` only in a final assessment — in a
      sprint the previous verdict is still in the round directory. On the first
@@ -494,7 +559,7 @@ verdict, summarising it into `state.json`, branching) is unchanged.
    again, then merge again. A second exit 2 is an escalation: set
    `phase: "blocked"` with the printed reasons. Never write or patch a lens file or
    `verdict.json` yourself, and never treat a round that did not merge as a fail.
-5. Continue with validation exactly as for a single evaluator.
+5. Continue with `round.py after-qa` exactly as for a single evaluator.
 
 Each lens and each reproduction is a ledger entry of its own, so `ledger.py report`
 shows what this mode costs next to what it found. That comparison — against a run
@@ -593,7 +658,7 @@ and do the normal build step. Never treat that as an error.
    would be answering for defects nobody was asked to fix, and the round would
    fail on them every time.
 
-Then continue with the round as usual (codex review, test changes, context reset,
+Then continue with the round as usual (`round.py before-qa`, context reset,
 evaluation).
 
 Builders are teammates, so they are not reused: a later round's build, if it is a
@@ -602,7 +667,8 @@ team build, starts from a new split plan and new builders.
 ## Without an evaluator
 
 If `harness.useEvaluator` is `false`, run generation only: each sprint is
-contracted — checked by `validate_contract.py`, reviewed by nobody — and built,
+contracted — checked by `validate_contract.py`, reviewed by nobody, whatever
+`contractReview` says — and built,
 the generator writes `build-notes.md`, no sprint is marked `passed`, and no final
 assessment runs. Tell the human plainly that nothing was verified. Never let the
 generator's notes stand in for a verdict.
@@ -704,13 +770,15 @@ It lists every issue from the log that is still open or unconfirmed — mostly
 non-blocking issues, which no revision is ever asked to fix — and is an empty list
 for a first sprint. Without it those issues are never mentioned again. You do not
 edit the file or summarise it to anyone. If the script exits non-zero, say one line
-and contract without the list, leaving `--known-issues` off below.
+and contract without the list, leaving `--known-issues` off below. It can go in
+the same message as step 0's `backlog.py pending` and as the edit of `state.json`:
+none of the three depends on another.
 
-Spawn a **fresh `harness-generator`** with the sprint index and the paths to
-`config.json`, `spec.md` and `known-issues.json`. That file is the generator's view
-of earlier findings — every earlier sprint's, not only the last one's, and without
-what has since been fixed — so do not hand it earlier verdicts as well. It writes
-`<plan>/sprints/NN/contract.md`.
+Spawn a **fresh `harness-generator`**, with the `contract` options, with the sprint
+index and the paths to `config.json`, `spec.md` and `known-issues.json`. That file
+is the generator's view of earlier findings — every earlier sprint's, not only the
+last one's, and without what has since been fixed — so do not hand it earlier
+verdicts as well. It writes `<plan>/sprints/NN/contract.md`.
 
 Check the contract's shape before anyone reviews it:
 
@@ -724,15 +792,23 @@ scope items and unique ids, and that `## Known issues` says of every issue in th
 list whether the sprint takes it (naming the criteria that cover it) or leaves it
 (with a reason). Which ones to take is the generator's call; leaving one
 unmentioned is not. If it prints violations, send the contract back once to
-a fresh generator in the contract-revision phase with that exact list and the
-instruction to move trailing scope items to "Out of scope" rather than compress
-criteria. If the second attempt still fails, escalate. Never spend an evaluator on
-a contract that fails this check.
+a fresh generator in the contract-revision phase (the `contract` options again)
+with that exact list and the instruction to move trailing scope items to "Out of
+scope" rather than compress criteria. If the second attempt still fails, escalate.
+Never spend an evaluator on a contract that fails this check.
 
 ### 2. Contract review
 
-Spawn a **fresh `harness-evaluator`** with the contract, the spec and
-`known-issues.json`. It appends its review block.
+**If `contractReview` is `false`** (from `round.py settings`), nobody reviews the
+contract: one that passed `validate_contract.py` is the contract. Set the
+sprint's `contractRounds` to 0, journal in one line that the contract was checked
+by the script and reviewed by nobody, and go to the `backlog.py collect` at the
+end of this step. Do not review it yourself in the evaluator's place — a review
+by the orchestrator is not the check this step was, and reads as if it were.
+
+Otherwise spawn a **fresh `harness-evaluator`**, with the `contractReview`
+options, with the contract, the spec and `known-issues.json`. It appends its
+review block.
 
 - `accepted` → continue.
 - `accepted-with-amendments` → continue. The amendments in the review block are
@@ -757,7 +833,8 @@ issue passes, it notes in the log that this sprint closed it.
 
 Once the contract is accepted, run `backlog.py collect <plan>/sprints/NN` ("The
 backlog"): drafting and reviewing a contract is where a gap in the spec is most
-often noticed.
+often noticed. It goes in one message with the hand-over and the `state.json`
+edit of step 3.
 
 ### 3. Implement
 
@@ -769,7 +846,7 @@ issues after the team has stood down — step 9 of "Team build".) If
 `harness.teamBuild` is `true`, run
 "Team build" above for this sprint — the contract's pinned interfaces are the
 starting point for the split plan's — and continue from the next step. Otherwise
-spawn a **fresh `harness-generator`**
+spawn a **fresh `harness-generator`**, with the `build` options,
 with the accepted contract. It implements, commits, self-checks its own build/typecheck/tests, and
 writes `build-notes.md` — or, if a rule outside the plugin refused that write, hands
 it back; place it then ("A file an agent handed back").
@@ -778,48 +855,47 @@ If it reports a failing build or failing tests it could not fix, do not proceed 
 evaluation — that spends a whole cycle re-discovering a known fact. Go straight to
 revision, or escalate if revisions are exhausted.
 
-### 4. Codex review and test changes
+### 4. Evidence and context reset — one message, mandatory
 
-Run the codex review step described above against the sprint's diff, writing
-`<plan>/sprints/NN/codex-review.md`. Skip it on exit 3 and carry on. Then run the
-test-changes step against the same base, writing
-`<plan>/sprints/NN/test-changes.json`, and the `rules.py match` step of "Project
-rules", writing `<plan>/sprints/NN/rules-to-check.json`.
+Before the evaluator runs, in a single message:
 
-### 5. Context reset — mandatory
-
-Before the evaluator runs:
-
-1. Note the current `lastGoodCommit` — on a revision round it is the commit the
-   previous QA round graded, and step 6 needs it. Then update `state.json`
-   (`phase: "qa"`, sprint status `qa`, `lastGoodCommit` = HEAD).
-2. Rewrite `<plan>/handoff.md` in full, using the `harness-protocol` template.
+1. `round.py before-qa --round-dir <plan>/sprints/NN --base <base>` ("Before the
+   evaluator"). A revision round gets it again — the diff the revision produced
+   is the one nobody has looked at.
+2. Update `state.json`: `phase: "qa"`, sprint status `qa`, `lastGoodCommit` = HEAD.
+   Note the `lastGoodCommit` it held before — on a revision round that is the
+   commit the previous QA round graded, and step 5 needs it.
+3. Rewrite `<plan>/handoff.md` in full, using the `harness-protocol` template.
    "Done" contains only work the generator verified. "Approaches already tried and
    rejected" carries forward from every prior round of this sprint.
-3. Append a journal entry.
 
-Then spawn the evaluator as a **new subagent with no shared context**. Do not
-summarize the generator's session to it. Do not tell it what the generator claims
-works. It gets file paths and the running app; that is the entire point.
+`before-qa` writes the journal entry for the evidence; add one of your own only
+for something it does not say.
+
+Then, in the next message, spawn the evaluator as a **new subagent with no shared
+context**. Do not summarize the generator's session to it. Do not tell it what the
+generator claims works. It gets file paths and the running app; that is the entire
+point.
 
 If `harness.contextReset` is `false`, skip only the fresh-agent part — the handoff is
 still written, because it is what makes the run resumable.
 
-### 6. Evaluate
+### 5. Evaluate
 
 If `harness.parallelEvaluation` is `true`, run "Parallel evaluation" above for this
-round and skip to validating the verdict. Otherwise:
+round and skip to `after-qa`. Otherwise:
 
-Spawn a **fresh `harness-evaluator`** with `config.json`, `spec.md`, the contract,
-the generator's notes (the path `returned_files.py notes-path` prints — see "The
-generator's notes"), and the sprint directory. It reads `harness.browserVerification` to
-decide its verification mode, exercises the app through that mode — the browser via
-Playwright when enabled, the API, datastore and test suite in every mode — locates
-the cause of each failure in the code, and writes `qa.md`, `verdict.json`, and
-screenshots.
+Spawn a **fresh `harness-evaluator`**, with the `sprintQa` options, with
+`config.json`, `spec.md`, the contract, the generator's notes (the path
+`returned_files.py notes-path` prints — see "The generator's notes"), and the
+sprint directory. It reads `harness.browserVerification` to decide its
+verification mode — with `"final"`, a sprint round is headless — and exercises
+the app through that mode: the browser via Playwright when enabled, the API,
+datastore and test suite in every mode. It locates the cause of each failure in
+the code, and writes `qa.md`, `verdict.json`, and screenshots.
 
 On a revision round, tell it this is a **re-check**, and give it the commit the
-previous round graded (noted in step 5). The previous `verdict.json` is still in
+previous round graded (noted in step 4). The previous `verdict.json` is still in
 the sprint directory until the evaluator overwrites it; the evaluator reads it
 first. It re-verifies failed and diff-affected criteria, runs the full test suite
 as the regression check, and carries the rest — see its "Re-check rounds" section.
@@ -827,61 +903,48 @@ This is a pointer to files, not a summary: do not tell it what the generator cla
 to have fixed.
 
 If the evaluator handed `qa.md` or `verdict.json` back instead of writing it, place
-it first ("A file an agent handed back"). Then validate the verdict with the
-plugin's checker — do not eyeball it against the schema yourself:
+it first ("A file an agent handed back"). Then run
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/validate_verdict.py" <plan>/sprints/NN/verdict.json \
-  --test-changes <plan>/sprints/NN/test-changes.json
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/round.py" after-qa --round-dir <plan>/sprints/NN
 ```
 
-Leave `--test-changes` off only when the test-changes step wrote no file, and add
-`--rules <plan>/sprints/NN/rules-to-check.json` and
-`--reported <plan>/sprints/NN/reported-issues.json` whenever those files exist. The
-script checks the full `qa-rubric` schema plus the consistency rules: a pass with
-blocking issues, failed criteria, a below-threshold score, or a `degraded` mode is
-a contradiction; a `headless` pass has to meet the extra conditions the rubric
-sets for one; and when the round weakened its tests, a pass carried from an
-earlier round is rejected. If it prints violations, send the verdict back once
-for correction with that exact list; a malformed verdict must not be interpreted
-generously. In parallel evaluation there is no single evaluator to send it back
-to: relaunch the workflow once with the violation list added to its args as
-`"correction": "<the exact list>"`, merge again, and escalate if it is still
-rejected.
+("After the evaluator"). Exit 2 → send the verdict back once with the printed
+list and run it again. Exit 0 → the verdict is validated and recorded, the
+sprint's `verdicts` array and `repeatedIssueFingerprints` are up to date, and the
+report is printed.
 
-Append the round to the sprint's `verdicts` array in `state.json` so the trend is
-visible later, copying `environment.verificationMode` into the summary along with
-the scores. That copy is not optional bookkeeping: the next round overwrites this
-round's `verdict.json` and `qa.md` in place, so a mode left uncopied is gone, and
-both the mixed-mode warning and the stopping rule below have nothing to read.
-
-### 7. Branch on the verdict
+### 6. Branch on the verdict
 
 **Pass** — commit the sprint artifacts, mark the sprint `passed`, record the commit,
-clear `repeatedIssueFingerprints`, write the handoff, journal it, and move to the
-next sprint.
+write the handoff, and move to the next sprint. `after-qa` has already cleared
+`repeatedIssueFingerprints` and journalled the verdict.
 
-**Fail** — set `phase: "revising"`, increment the sprint's `revisions`, and set
-`currentRound` to `revisions + 1`. For each
-blocking issue id, increment `repeatedIssueFingerprints[id]`; drop ids that did not
-recur.
+**Fail** — first read the `STOP:` lines `after-qa` printed. If there is one, do
+step 7 instead of anything below.
 
-If an issue's count has just reached 2 and `harness.diagnoseRecurringIssues` is
-`true`, run "Diagnosing a recurring issue" above before the next step.
+Otherwise set `phase: "revising"`, increment the sprint's `revisions`, and set
+`currentRound` to `revisions + 1`. Do not touch `repeatedIssueFingerprints`: the
+script has counted this verdict's blocking issues and dropped the ids that did
+not recur.
 
-Then spawn a **fresh `harness-generator`** with `verdict.json` and the instruction to
-work the **blocking issues only**. Give it the file, not your reading of it — in
-particular do not drop an issue marked `verification: "not_reproduced"`; whether a
-defect is real is not yours to decide. When an issue is at recurrence ≥ 2, instruct it
-explicitly that a patch has already failed and it must change approach — for Design,
-Originality and Product depth issues, that means replacing the approach, not refining
-it. Return to step 4 — a revision gets its own codex review, because the diff it
-produced is the one nobody has looked at.
+If `after-qa` printed a `DIAGNOSE:` line, run "Diagnosing a recurring issue" above
+before the next step.
 
-### 8. Stopping rules — these are not advisory
+Then spawn a **fresh `harness-generator`**, with the `revision` options, with
+`verdict.json` and the instruction to work the **blocking issues only**. Give it
+the file, not your reading of it — in particular do not drop an issue marked
+`verification: "not_reproduced"`; whether a defect is real is not yours to decide.
+When an issue is at recurrence ≥ 2, instruct it explicitly that a patch has already
+failed and it must change approach — for Design, Originality and Product depth
+issues, that means replacing the approach, not refining it. Return to step 4.
+
+### 7. Stopping rules — these are not advisory
 
 Stop, set `phase: "blocked"`, write `blockedReason`, journal it, and ask the human,
-whenever any of these holds:
+whenever any of these holds. `round.py after-qa` checks the first three after
+every failing verdict and prints a `STOP:` line for each that holds; the fourth is
+yours to notice.
 
 - `revisions` would exceed `maxRevisionsPerSprint`.
 - Any `repeatedIssueFingerprints[id] >= 3` — three verdicts, same defect. Not two:
@@ -890,10 +953,9 @@ whenever any of these holds:
 - The last two `verificationMode` values in the sprint's `verdicts` array are both
   `degraded`. Browser verification was configured and did not work; the harness is
   not measuring what it was told to measure, so fix the environment before spending
-  more rounds. Read this from the summaries, not from `verdict.json` — the previous
-  round's file has already been overwritten. A `headless` verdict is **not** a
-  degraded one and never counts toward this rule: nothing is broken when nobody
-  asked for a browser.
+  more rounds. A `headless` verdict is **not** a degraded one and never counts
+  toward this rule: nothing is broken when nobody asked for a browser — and with
+  `browserVerification: "final"`, nobody asked for one in a sprint.
 - The generator reports a blocking issue it could not reproduce twice in a row —
   or once, when the verdict already marked that issue `not_reproduced`. Two
   independent failures to reproduce mean the report, not the code, needs a human.
@@ -958,40 +1020,38 @@ changed, so there is nothing to plan or contract and nothing to assess afresh:
 1. `NN` is the directory after the last final round. Hand the open reports to
    `<plan>/final/NN/reported-issues.json`. No file → there is nothing to reopen.
 2. Set `phase: "final-building"` and `currentRound` to `NN`, rewrite the handoff,
-   and clear `repeatedIssueFingerprints`. Spawn a fresh `harness-generator` with
-   `config.json`, `spec.md` and that file, and the instruction to work the reported
+   and clear `repeatedIssueFingerprints`. Spawn a fresh `harness-generator`, with
+   the `revision` options, with `config.json`, `spec.md` and that file, and the instruction to work the reported
    issues only. It writes `<plan>/final/NN/build-notes.md`.
 3. Run round `NN` below from step 2 — the hand-over of step 1 is already done —
    as a **re-check** against the round that passed: give the evaluator that
    round's `verdict.json` and `commit`. It belongs to the same assessment, keeps
    its `SPEC-n` ids, and counts as the first round since the pass.
 
-Give every entry you append to `finalRounds` its `assessment` number — 1 for the
-first, one more each time the run returns from a sprint loop. `rules.py record`
-files the round's issues under the same number, which it works out from the log.
+Every entry of `finalRounds` carries its `assessment` number — 1 for the first,
+one more each time the run returns from a sprint loop. `round.py after-qa` sets
+it: `rules.py record` works the number out from the issue log, and the summary
+is given the same one.
 
 For round `NN`, starting at 01 or at the directory after the last final round:
 
-1. Set `phase: "final-qa"` and `currentRound` to `NN`. Write the handoff and journal
-   the transition. Hand over the open reports from the human to
+1. In one message: set `phase: "final-qa"` and `currentRound` to `NN`, write the
+   handoff, and hand over the open reports from the human to
    `<plan>/final/NN/reported-issues.json` ("Issues the human reported").
-2. Run the codex review step against this round's diff, writing
-   `<plan>/final/NN/codex-review.md`. On the first round of an assessment the
-   base is the last sprint's `commit`; on later rounds it is the previous round's
-   `commit`. (This base is for these three steps only. The commit a later
-   assessment's first round re-checks against is the passing round's, which is
-   older: the evaluator has to see everything built since.) Then run the
-   test-changes step against the same base, writing
-   `<plan>/final/NN/test-changes.json`, and `rules.py match`, writing
-   `<plan>/final/NN/rules-to-check.json`. If nothing outside `.harness/` changed
-   since that base — the usual case on an assessment's first round, where every
-   diff was already examined in its own sprint — skip all three for this round:
-   there is nothing for them to examine.
+2. Run `round.py before-qa --round-dir <plan>/final/NN --base <base>` ("Before the
+   evaluator"). On the first round of an assessment the base is the last sprint's
+   `commit`; on later rounds it is the previous round's `commit`. (This base is
+   for the evidence only. The commit a later assessment's first round re-checks
+   against is the passing round's, which is older: the evaluator has to see
+   everything built since.) If nothing outside `.harness/` changed since that
+   base — the usual case on an assessment's first round, where every diff was
+   already examined in its own sprint — the script gathers nothing and says so.
 3. If `harness.parallelEvaluation` is `true`, run "Parallel evaluation" above for
    `<plan>/final/NN/` and go to step 4. Otherwise spawn a **fresh
-   `harness-evaluator`** with `config.json`, `spec.md`, the running
-   app, `<plan>/final/NN/`, and the path of `reported-issues.json` when step 1
-   wrote one. On the first round of the run's first assessment it derives
+   `harness-evaluator`**, with the `finalQa` options, with `config.json`,
+   `spec.md`, the running app, `<plan>/final/NN/`, and the path of
+   `reported-issues.json` when step 1 wrote one. On the first
+   round of the run's first assessment it derives
    `SPEC-n` criteria from the spec itself — there is no contract to negotiate,
    which is the point. On the first round of a later assessment, tell it this is
    a **re-check after the spec was amended** and give it the last passing final
@@ -1000,12 +1060,19 @@ For round `NN`, starting at 01 or at the directory after the last final round:
    `<plan>/final/NN/verdict.json` and `commit`: it reuses those `SPEC-n` ids,
    re-verifies failed and diff-affected criteria, and runs the full test suite as
    the regression check.
-4. Validate the verdict with `validate_verdict.py` as in the sprint loop, with
-   `--test-changes`, `--rules` and `--reported` when those files exist, then run
-   `rules.py record` and `reported_issues.py record` on it and `backlog.py collect
-   <plan>/final/NN`; append to
-   `finalRounds`, copying `verificationMode` into the summary as above and setting
-   its `assessment`.
+
+   **When `browserVerification` is `"final"`, the first round of the run's first
+   assessment is the first time anyone has looked at the interface.** Every
+   sprint passed headless, with its browser-only criteria unchecked and design,
+   originality and craft not graded. Expect this round to find what that left —
+   a control wired to nothing, a layout that does not hold together — and say so
+   in its report block when it does: those are not regressions, and the rounds
+   that fix them are the price that setting was chosen to pay later rather than
+   in every sprint.
+4. Run `round.py after-qa --round-dir <plan>/final/NN` ("After the evaluator").
+   Exit 2 → send the verdict back once with the printed list and run it again.
+   Exit 0 → it is validated and recorded, and appended to `finalRounds` with its
+   verification mode and its `assessment`.
 5. **Pass** → commit. If the human reported a defect while this round ran, reopen
    the assessment as above. Otherwise set `phase: "done"`, write the final
    handoff, and report. **Do not run step 0 of the sprint loop here, and do not
@@ -1016,15 +1083,18 @@ For round `NN`, starting at 01 or at the directory after the last final round:
    collected and wait for the human; items already approved wait too. Say in
    the report how many of each there are, and that `/crystal-harness:build`
    takes the approved ones up when the human runs it.
-   **Fail** → set `phase: "final-building"` (leave `currentRound` at `NN` — the fix
+   **Fail** → if `after-qa` printed a `STOP:` line, do step 6. Otherwise set
+   `phase: "final-building"` (leave `currentRound` at `NN` — the fix
    is written into this round's directory), run "Diagnosing a recurring issue" if
-   it applies, then spawn a fresh generator against the
+   `after-qa` printed a `DIAGNOSE:` line, then spawn a fresh generator, with the
+   `revision` options, against the
    blocking issues only — with the path of this round's `reported-issues.json`,
    when there is one — which writes `<plan>/final/NN/build-notes.md`; then
    increment the round and return to step 1.
 6. Stop and ask the human when the rounds of this assessment — since it began, or
-   since it last passed — would exceed `harness.maxFinalQaRounds`, or when a blocking issue hits the same recurrence
-   limits as above.
+   since it last passed — would exceed `harness.maxFinalQaRounds`, or when a
+   blocking issue hits the same recurrence limits as above. `after-qa` prints a
+   `STOP:` line for each of these.
 
 ## Between phases
 
@@ -1034,20 +1104,24 @@ updated, `handoff.md` rewritten, journal appended, artifacts committed —
 
 ## Report as you go
 
-After each sprint and each final round print a short block: the number, verdict,
-verification mode, six scores with the previous round's for comparison (waived ones
-shown as waived, not as a number), blocking issue count (and how many of them were independently reproduced, when
-parallel evaluation ran), whether a codex review ran, whether the round weakened
-its tests,
-tokens and duration for that round as `ledger.py report` gives them, any backlog
-items written into the spec before this sprint (their ids, the feature-ordering
-entries they became — or, for a `record` item, that it was written into the spec
-and nothing was built for it — and anything step 0 found changed outside them),
-whether a final round graded from scratch or re-checked against which round, how many
-proposals this round's agents left for the human, what the evaluator found for each
-defect the human reported (fixed, still present, or returned to them, by ref), and
-what comes next. Do not editorialize about
-progress.
+After each sprint and each final round print a short block. `round.py after-qa`
+prints most of it, and you print what it printed, unchanged: the number, verdict,
+verification mode, six scores with the previous round's for comparison (waived
+ones shown as waived, not as a number), criterion counts, blocking issues (and how
+many of them were independently reproduced, when parallel evaluation ran),
+whether a codex review ran, whether the round weakened its tests, what the
+evaluator found for each defect the human reported, the round's tokens and agent
+time from the ledger, and how many proposals the round's agents left for the
+human. Do not recompute any of it, and never quote a token figure from anywhere
+else.
+
+Add what only you know: any backlog items written into the spec before this
+sprint (their ids, the feature-ordering entries they became — or, for a `record`
+item, that it was written into the spec and nothing was built for it — and
+anything step 0 found changed outside them), whether the sprint's contract was
+reviewed by an evaluator or by the script alone, whether a final round graded
+from scratch or re-checked against which round, and what comes next. Do not
+editorialize about progress.
 
 Say the mode every time. A reader scanning a run of passes needs to see at a glance
 which of them looked at the interface and which did not.

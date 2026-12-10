@@ -69,8 +69,11 @@ Print a reconstruction summary and stop for confirmation:
   `verificationMode` from its `state.json` summary (not from `verdict.json`, which
   holds only the latest round), and the ledger totals so far as
   `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py" report` prints them. If
-  `harness.browserVerification` disagrees with the last round's mode, say so — the
-  config was changed mid-run and the rounds are not comparable.
+  what `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/round.py" settings` prints for that
+  kind of round (`browser.sprint`, `browser.final`) disagrees with the last
+  round's mode, say so — the config was changed mid-run and the rounds are not
+  comparable. A headless sprint under `browserVerification: "final"` is not a
+  disagreement.
 - `lastGoodCommit` and whether the working tree is clean
 - the first line of `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/backlog.py" list`, and
   whether any item is waiting for the human's approval

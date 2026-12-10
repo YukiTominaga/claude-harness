@@ -452,6 +452,51 @@ def test_report_empty():
         shutil.rmtree(root, ignore_errors=True)
 
 
+def test_report_wall_clock_and_steps():
+    """Where a sprint's time goes: in which step, and between agents rather than in them."""
+    root = new_project({"schemaVersion": 3, "phase": "qa", "currentSprint": 1, "currentRound": 1})
+
+    def entry(agent, phase, ended, minutes, agent_id):
+        return {"ts": ended, "agent": agent, "agentId": agent_id, "kind": "subagent", "phase": phase, "sprint": 1,
+                "round": 1, "durationMs": minutes * 60000, "requests": 1,
+                "tokens": {"input": 1, "output": 1, "cacheWrite": 0, "cacheRead": 0}}
+
+    try:
+        entries = [
+            # 10:00–10:05 contract, 10:07–10:10 review, 10:12–10:42 build,
+            # 10:20–10:30 a second agent inside the build, 10:45–11:00 QA, then a
+            # two-hour pause before the next build, 13:00–13:10.
+            entry("harness-generator", "contracting", "2026-12-09T10:05:00Z", 5, "a"),
+            entry("harness-evaluator", "contracting", "2026-12-09T10:10:00Z", 3, "b"),
+            entry("harness-generator", "building", "2026-12-09T10:42:00Z", 30, "c"),
+            entry("other", "building", "2026-12-09T10:30:00Z", 10, "d"),
+            entry("harness-evaluator", "qa", "2026-12-09T11:00:00Z", 15, "e"),
+            entry("harness-generator", "revising", "2026-12-09T13:10:00Z", 10, "f"),
+        ]
+        with open(os.path.join(root, ".harness", "ledger.jsonl"), "w", encoding="utf-8") as f:
+            for e in entries:
+                f.write(json.dumps(e) + "\n")
+        r = report(root)
+        clock = r["wallClock"]
+        check("time in agents counts overlapping agents once", clock["inAgentsMs"] == 63 * 60000, clock)
+        check("time between agents is the short gaps", clock["betweenAgentsMs"] == 7 * 60000, clock)
+        check("a long gap is a pause, kept apart", clock["pauses"] == 1 and clock["pausedMs"] == 120 * 60000, clock)
+        check("elapsed is first start to last end", clock["elapsedMs"] == 190 * 60000, clock)
+        check("steps are keyed by phase and agent",
+              r["byStep"]["contracting — harness-evaluator"]["durationMs"] == 3 * 60000
+              and r["byStep"]["building — harness-generator"]["durationMs"] == 30 * 60000, list(r["byStep"]))
+        proc = subprocess.run(["python3", LEDGER, "report", "--project-dir", root], capture_output=True, text=True)
+        check("the text report has the step table, slowest step first",
+              "### By step" in proc.stdout
+              and proc.stdout.index("building — harness-generator") < proc.stdout.index("contracting — harness-generator"),
+              proc.stdout)
+        check("the text report says where the wall clock went",
+              "Wall clock: 1h10m of work — 1h03m in agents, 7m00s between agents" in proc.stdout
+              and "1 gap(s) of more than 30 minutes" in proc.stdout, proc.stdout)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def main():
     for test in (
         test_hook_sums_the_whole_run,
@@ -463,6 +508,7 @@ def main():
         test_report_supersedes_snapshots,
         test_append_and_external_rows,
         test_report_legacy_and_damage,
+        test_report_wall_clock_and_steps,
         test_report_empty,
     ):
         test()

@@ -70,6 +70,10 @@ PLAN = None
 SETTLE_CAP_S = float(os.environ.get("CRYSTAL_HARNESS_LEDGER_SETTLE_MS", "3000")) / 1000
 SETTLE_POLL_S = 0.05
 SETTLE_QUIET_S = 1.0
+# A gap between two agents longer than this is somebody having stopped the run —
+# a block waiting for a human, a session that ended — not the time the
+# orchestrating session took to get from one agent to the next.
+PAUSE_MS = 30 * 60 * 1000
 
 
 def now_iso():
@@ -431,16 +435,61 @@ def round_label(entry):
     return str(phase)  # planning
 
 
+def step_label(entry):
+    """The row an entry belongs to in the per-step table: what kind of work, done by whom."""
+    return f"{entry.get('phase') or 'unknown'} — {entry.get('agent')}"
+
+
+def wall_clock(entries):
+    """Where the elapsed time of the run went, or None when no entry has a start and an end.
+
+    An entry's `ts` is when its agent stopped and `durationMs` how long it ran,
+    so each is an interval. Time covered by at least one interval is time spent
+    in agents — counted once where agents ran side by side, which is what makes
+    this differ from the sum of the wall-time column. What is left between
+    intervals is the orchestrating session: its own turns, and the scripts it
+    runs. A gap longer than PAUSE_MS is a pause and is kept apart.
+    """
+    intervals = []
+    for entry in entries:
+        end = parse_ts(entry.get("ts"))
+        duration = entry.get("durationMs")
+        if end is None or not isinstance(duration, int) or isinstance(duration, bool) or duration < 0:
+            continue
+        end_ms = int(end.timestamp() * 1000)
+        intervals.append((end_ms - duration, end_ms))
+    if not intervals:
+        return None
+    intervals.sort()
+    merged = [list(intervals[0])]
+    for start, end in intervals[1:]:
+        if start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    gaps = [later[0] - earlier[1] for earlier, later in zip(merged, merged[1:])]
+    pauses = [gap for gap in gaps if gap > PAUSE_MS]
+    return {
+        "elapsedMs": merged[-1][1] - merged[0][0],
+        "inAgentsMs": sum(end - start for start, end in merged),
+        "betweenAgentsMs": sum(gap for gap in gaps if gap <= PAUSE_MS),
+        "pausedMs": sum(pauses),
+        "pauses": len(pauses),
+        "measuredCalls": len(intervals),
+    }
+
+
 def build_report(project_dir):
     entries, unreadable = load_entries(project_dir)
     legacy = load_legacy(project_dir)
 
-    by_agent, by_round = {}, {}
+    by_agent, by_round, by_step = {}, {}, {}
     total = empty_bucket()
     for entry in entries:
         add_to(by_agent.setdefault(entry["agent"], empty_bucket()), entry)
         add_to(total, entry)
         add_to(by_round.setdefault(round_label(entry), empty_bucket()), entry)
+        add_to(by_step.setdefault(step_label(entry), empty_bucket()), entry)
     for entry in legacy:
         agent = entry.get("agent") if isinstance(entry.get("agent"), str) else "other"
         add_to(by_agent.setdefault(agent, empty_bucket()), entry, count_tokens=False)
@@ -451,6 +500,8 @@ def build_report(project_dir):
     report = {
         "byAgent": {a: finish(by_agent[a]) for a in agents},
         "byRound": {k: finish(v) for k, v in by_round.items()},
+        "byStep": {k: finish(v) for k, v in by_step.items()},
+        "wallClock": wall_clock(entries),
         "total": finish(total),
         "evaluatorTokenShare": None,
         "entries": len(entries),
@@ -506,6 +557,24 @@ def render(report):
     table("By agent", "agent", list(report["byAgent"].items()) + [("**total**", report["total"])])
     if report["byRound"]:
         table("By round", "round", list(report["byRound"].items()))
+    if report.get("byStep"):
+        # Which step makes a sprint long: slowest first.
+        table("By step", "phase — agent",
+              sorted(report["byStep"].items(), key=lambda item: -item[1]["durationMs"]))
+
+    clock = report.get("wallClock")
+    if clock:
+        line = (
+            f"Wall clock: {fmt_duration(clock['elapsedMs'] - clock['pausedMs'])} of work — "
+            f"{fmt_duration(clock['inAgentsMs'])} in agents, "
+            f"{fmt_duration(clock['betweenAgentsMs'])} between agents (the orchestrating session and its scripts)."
+        )
+        if clock["pauses"]:
+            line += (
+                f" {clock['pauses']} gap(s) of more than {PAUSE_MS // 60000} minutes, "
+                f"{fmt_duration(clock['pausedMs'])} in all, are counted as pauses and left out."
+            )
+        lines.append(line)
 
     share = report["evaluatorTokenShare"]
     if share is not None:

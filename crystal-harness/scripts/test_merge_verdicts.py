@@ -57,14 +57,16 @@ def criterion(cid, result, **extra):
 class Project:
     """A scratch project with a git HEAD, a config, and a round directory."""
 
-    def __init__(self, browser=False, round_dir=".harness/final/02", round_number=2):
+    def __init__(self, browser=False, round_dir=".harness/final/02", round_number=2, setting=None):
         self.root = tempfile.mkdtemp(prefix="merge-test-")
         self.round_dir = os.path.join(self.root, round_dir)
         self.round_number = round_number
+        # `browser` is whether this round has a screen lens; `setting` is what
+        # config.json says, when the two are not the same thing ("final").
         self.browser = browser
         os.makedirs(os.path.join(self.round_dir, "lenses"))
         with open(os.path.join(self.root, ".harness", "config.json"), "w", encoding="utf-8") as f:
-            json.dump({"harness": {"browserVerification": browser}}, f)
+            json.dump({"harness": {"browserVerification": browser if setting is None else setting}}, f)
         # A round directory is one of a plan; without a state.json there is no plan to hold it.
         with open(os.path.join(self.root, ".harness", "state.json"), "w", encoding="utf-8") as f:
             json.dump({"schemaVersion": 3, "phase": "qa"}, f)
@@ -277,6 +279,44 @@ def main():
         p.write_all(api={"criteria": [criterion("AC-1", "pass")]})
         proc, v = p.merge()
         check("a sprint round carries its sprint number", proc.returncode == 0 and v and v["phase"] == "sprint" and v["sprint"] == 3 and p.valid(), proc.stdout)
+    finally:
+        p.close()
+
+    # ---- browserVerification "final": the round decides whether there is a screen lens
+    p = Project(round_dir=".harness/sprints/03", round_number=1, setting="final")
+    try:
+        p.write_all(api={"criteria": [criterion("AC-1", "pass")]})
+        proc, v = p.merge()
+        check('"final": a sprint round merges headless, without a screen lens',
+              proc.returncode == 0 and v and v["environment"]["verificationMode"] == "headless"
+              and v["environment"]["lenses"] == ["tests", "api", "code"] and p.valid(), proc.stdout)
+    finally:
+        p.close()
+
+    p = Project(browser=True, setting="final")
+    try:
+        p.write_all()
+        proc, v = p.merge()
+        check('"final": a final round needs the screen lens and merges in browser mode',
+              proc.returncode == 0 and v and v["environment"]["verificationMode"] == "browser"
+              and v["environment"]["lenses"] == ["tests", "api", "screen", "code"], proc.stdout)
+    finally:
+        p.close()
+
+    p = Project(setting="final")
+    try:
+        p.write_all()
+        proc, v = p.merge()
+        check('"final": a final round without a screen lens does not merge',
+              proc.returncode == 2 and v is None and "lenses/screen.json: missing" in proc.stdout, proc.stdout)
+    finally:
+        p.close()
+
+    p = Project(setting="sometimes")
+    try:
+        p.write_all()
+        proc, v = p.merge()
+        check("an unreadable browserVerification stops the merge", proc.returncode != 0 and v is None, proc.stdout + proc.stderr)
     finally:
         p.close()
 

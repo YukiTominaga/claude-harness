@@ -186,6 +186,26 @@ project that ran the 0.24.0 loop:
 - **An issue that was in progress under 0.24.0** is picked up as it is: the next
   turn makes a worktree from its branch and gives it a worker.
 
+**0.26.0 makes a sprint shorter. Nothing has to be migrated**, and a run in
+progress carries on. What changes after the update:
+
+- **Contract work runs at a lower effort by default.** A generator drafting or
+  revising a sprint contract is spawned at `high` instead of its definition's
+  `xhigh`, and the evaluator reviewing one at `medium` instead of `high`.
+  Builds, revisions and QA are spawned as before. `harness.agentOptions` changes
+  any of it, per step.
+- **The orchestrator does the bookkeeping around a QA round in two commands.**
+  `round.py before-qa` gathers the codex review, the test-changes report and
+  the rule match at the same time; `round.py after-qa` validates the verdict,
+  records it, updates `state.json` and prints the round's report with the
+  stopping rules that hold. The scripts they wrap are unchanged.
+- **Three settings are new, all off until you set them**: `browserVerification:
+  "final"` (the browser in the final assessment only), `contractReview: false`
+  (no evaluator review of contracts), and `agentOptions` (effort and model per
+  step). Each gives something up; see "[Making a sprint shorter](#making-a-sprint-shorter)".
+- **`ledger.py report` says where the time went**: a table by step, slowest
+  first, and how much of the elapsed time was spent between agents.
+
 ## Quickstart
 
 ```
@@ -395,7 +415,12 @@ message appears rather than summing a transcript that is one request short.)
 This exists because the most important recurring judgement in this design is *is this
 component still worth its cost*, and that cannot be answered from prose.
 `/crystal-harness:status` prints `ledger.py report`: a per-agent and a per-round table, and the
-evaluator's share of the run.
+evaluator's share of the run. It also says where the elapsed time went: a table
+by step (phase and agent, slowest first), and a "Wall clock" line that splits the
+run's elapsed time into time inside agents — agents that ran side by side
+counted once — and time between them, which is the orchestrating session's own
+turns and the scripts it runs. A gap of more than thirty minutes is counted as a
+pause (a block, a session that ended) and left out.
 
 Without this, the "what to strip" section below would be an opinion. With it, "the
 evaluator found nothing in the last four sprints and cost 38% of the run" is a fact.
@@ -508,7 +533,8 @@ from `hooks/hooks.json` (python3 is assumed to be present).
   "harness": {
     "useEvaluator": true,
     "contextReset": true,             // false → keep one agent across phases
-    "browserVerification": false,     // true → drive the UI with Playwright
+    "browserVerification": false,     // true → drive the UI with Playwright; "final" → in the final assessment only
+    "contractReview": true,           // false → a contract is checked by validate_contract.py and reviewed by nobody
     "codexReview": "auto",            // "auto" | true | false
     "teamBuild": false,               // true → first build split across builder teammates
     "maxBuilders": 3,                 // team build only: upper bound on builders
@@ -518,6 +544,11 @@ from `hooks/hooks.json` (python3 is assumed to be present).
     "maxRevisionsPerSprint": 5,
     "maxAcceptanceCriteria": 20,      // cap per sprint contract, enforced by validate_contract.py
     "maxFinalQaRounds": 5,
+    "agentOptions": {                 // optional: the effort and model a step's agent is spawned with
+      "contract":       { "effort": "high" },    // these two are the defaults;
+      "contractReview": { "effort": "medium" },  // a step left out runs as its agent's definition says
+      "sprintQa":       { "model": "sonnet" }    // e.g. — the steps: contract, contractReview, build, revision, sprintQa, finalQa
+    },
     "issueLoop": {                    // optional; only /crystal-harness:loop reads it
       "workerPermissionMode": "auto", // REQUIRED to start workers, no default: "auto" | "acceptEdits" | "dontAsk" | "bypassPermissions"
       "maxParallel": 5,               // worker sessions running at once, 1–10
@@ -551,6 +582,12 @@ return a pass — see "Verification modes" below for exactly what that pass cove
 and what it does not. Turn it on for a run whose value is in the interface, and for
 the final assessment of anything you intend to ship.
 
+`browserVerification: "final"` sits between the two: sprint QA is graded headless
+and the final assessment drives the interface. `contractReview` and
+`agentOptions` are the other two settings that decide how long a sprint takes.
+All three are described, with what each gives up, under
+"[Making a sprint shorter](#making-a-sprint-shorter)".
+
 `codexReview` defaults to `"auto"`. See "Independent review".
 
 `database` matters more than it looks: the evaluator confirms every write by reading
@@ -564,8 +601,9 @@ Every `harness.*` flag can be turned off independently. That is deliberate; see
 
 ### Which model each agent runs
 
-Set in the agent frontmatter, not in `config.json` — this is the first thing to
-revisit when a new model lands:
+Set in the agent frontmatter — this is the first thing to revisit when a new
+model lands. `harness.agentOptions` in `config.json` overrides the effort or the
+model for one step of a run without touching the definitions:
 
 | Agent | Model | Effort | Why |
 | --- | --- | --- | --- |
@@ -578,6 +616,57 @@ revisit when a new model lands:
 the generator from `xhigh` to `medium` moves cost far more than switching an agent to
 a cheaper model such as Sonnet 5. Sweep effort against your own output before
 reaching for a cheaper model.
+
+Two steps are spawned below their definition by default: a generator drafting or
+revising a sprint contract at `high`, and an evaluator reviewing one at `medium`.
+Contract work is short, structured writing against a spec that already exists,
+and at the generator's own effort it was costing every sprint the time of a
+build step.
+
+The build itself is not one of them. It runs at the generator's `xhigh`, no
+default lowers it, and lowering it is not among the ways to shorten a sprint
+below: that effort is where the quality of what gets built comes from, and a
+build that needs another revision round costs more time than the lower effort
+saved.
+
+### Making a sprint shorter
+
+A sprint is five agents one after another — contract, contract review, build,
+(codex review,) QA — and one more build and QA for every round that fails.
+`ledger.py report` shows which of them your sprints spend their time in: its
+"By step" table lists each phase and agent, slowest first, and its "Wall clock"
+line says how much of the elapsed time went between agents rather than in them.
+Read it before changing anything below.
+
+What 0.26.0 does without being asked, and gives nothing up for:
+
+- **The evidence before QA is gathered at the same time.** The codex review used
+  to be waited for before the test-changes report and the rule match were even
+  started. `round.py before-qa` runs the three together.
+- **The orchestrator takes far fewer turns per round.** Validating a verdict,
+  recording its issues, its answers for your reports and the proposals beside
+  it, copying its scores into `state.json`, counting how often each blocking
+  issue has come back, and looking the round up in the ledger were a turn each,
+  and every turn re-reads the whole conversation. `round.py after-qa` does them
+  in one, and prints the stopping rules that hold rather than leaving the
+  arithmetic to a model.
+- **Contract drafting and contract review run at a lower effort** (above).
+
+What you can turn on, and what each costs:
+
+| Setting | What it saves | What it gives up |
+| --- | --- | --- |
+| `"browserVerification": "final"` | The browser in every sprint's QA — the largest single part of a round. Sprint QA is graded `headless`; the final assessment is graded in `browser` mode. | Until the final assessment, nobody has checked a browser-only criterion or graded design, originality or craft. A control wired to nothing is found at the end, not in the sprint that built it, so the final assessment takes more rounds. |
+| `"agentOptions": {"sprintQa": {"model": "sonnet"}}` | A faster, cheaper evaluator in sprint QA. Measured on API defect detection, Sonnet 5.5 matched Opus 5.5 (38 of 39 over three runs against 13 of 13 over one) at a third to two-fifths of the cost. | That measurement says nothing about judging an interface or a long build. It is evidence for `headless` sprint QA — which is what `"final"` gives you — and not for `finalQa`. |
+| `"contractReview": false` | One agent per sprint, and up to two more when a review asks for changes. | The check that every criterion is testable and covers depth rather than presence. `validate_contract.py` still enforces the cap, the scope size and the known issues. A vague criterion then surfaces in QA, as a `not_verified` or as a dispute, which costs more than the review did. |
+
+`"final"` and a Sonnet `sprintQa` are meant to go together: the first makes
+sprint QA the kind of check the second was measured on.
+
+What these do not change: the generator and the evaluator stay separate agents
+with separate contexts, a verdict is still validated by a script, and a run
+still ends only when a final assessment passes — in `browser` mode, if you
+asked for a browser at all.
 
 ## How the loop works
 
@@ -604,6 +693,8 @@ Per sprint:
    merge. Wording fixes are amendments the evaluator writes itself
    (`accepted-with-amendments`); only four kinds of finding send the contract back,
    and a revision edits just what they name. At most two rounds, then it escalates.
+   With `contractReview: false` this step is skipped: the contract is checked by
+   `validate_contract.py` and reviewed by nobody.
 4. **Implement.** A fresh generator builds, commits at every checkpoint, runs the
    project's own build/typecheck/tests, fixes its own failures, and writes
    `build-notes.md` stating what is complete, what is partial, and what it did not attempt.
@@ -684,9 +775,14 @@ Every verdict records the mode it was produced in, and the mode decides what a
 
 | mode | when | what it grades | can pass |
 | --- | --- | --- | --- |
-| `browser` | `browserVerification: true`, Playwright answered | all six dimensions | yes |
-| `headless` | `browserVerification: false` | product depth, functionality, code quality | yes |
-| `degraded` | `browserVerification: true`, Playwright did **not** answer | whatever it could reach | **no** |
+| `browser` | a browser was asked for in this round, Playwright answered | all six dimensions | yes |
+| `headless` | no browser was asked for in this round | product depth, functionality, code quality | yes |
+| `degraded` | a browser was asked for in this round, Playwright did **not** answer | whatever it could reach | **no** |
+
+`browserVerification: true` asks for a browser in every round and `false` in
+none. `"final"` asks for one in the final assessment and not in sprint QA — so a
+sprint graded `headless` under it is the configuration working, not a round that
+lost coverage, and it never counts toward the two-degraded-rounds stopping rule.
 
 The distinction between the last two is the whole design of the feature.
 **Headless is verification nobody asked for; degraded is verification somebody
@@ -1499,7 +1595,9 @@ crystal-harness/
 ├── scripts/
 │   ├── guard_harness_artifacts.py       # the ownership policy the PreToolUse hook runs
 │   ├── inject_harness_context.py        # SessionStart notice when a run exists here
-│   ├── ledger.py                        # cost ledger: SubagentStop hook, codex append, report
+│   ├── ledger.py                        # cost ledger: SubagentStop hook, codex append, report (by agent, round and step; where the wall clock went)
+│   ├── round.py                         # the mechanical steps around a QA round: the evidence before it, and validating and recording the verdict after it
+│   ├── settings.py                      # what config.json asks of a round: which rounds use the browser, contract review, effort and model per step
 │   ├── test_changes.py                  # what a round did to the tests: deleted, skipped, re-pointed
 │   ├── merge_verdicts.py                # lens verdicts → one verdict.json + qa.md, or no verdict at all
 │   ├── team_build.py                    # split plan: validate, activate, per-builder commit, check, naming gate
@@ -1528,6 +1626,7 @@ crystal-harness/
 │   ├── test_reported_issues.py
 │   ├── test_issue_loop.py
 │   ├── test_returned_files.py
+│   ├── test_round.py
 │   └── test_subagent_filenames.py
 ├── .mcp.json                            # Playwright MCP
 └── README.md
@@ -1554,6 +1653,7 @@ python3 crystal-harness/scripts/test_plans.py
 python3 crystal-harness/scripts/test_reported_issues.py
 python3 crystal-harness/scripts/test_issue_loop.py
 python3 crystal-harness/scripts/test_returned_files.py
+python3 crystal-harness/scripts/test_round.py
 python3 crystal-harness/scripts/test_subagent_filenames.py
 ```
 
@@ -1590,11 +1690,23 @@ file, a removed case, a skip, an `.only`, an `xfail`, a re-pointed or removed te
 command, a test renamed out of the test tree) and each legitimate change that must
 not raise the alarm.
 
-**52 cases over the verdict merge**: the lower of two scores standing, every issue
+**56 cases over the verdict merge**: the lower of two scores standing, every issue
 kept, one failing lens failing the round, a reproduction result annotating but
 never removing an issue, the answers for reported issues taken from the lens that
-owns the criteria and from no other — and twenty-odd ways of refusing to merge at all, from a
+owns the criteria and from no other, `browserVerification: "final"` asking for a
+screen lens in a final round and not in a sprint — and twenty-odd ways of refusing to merge at all, from a
 missing lens to one that graded a different commit.
+
+**74 cases over the round steps and the settings**: which rounds use a browser
+under each value of `browserVerification`, and every value that is refused
+rather than read as "no browser"; the effort and model per step, with the
+defaults and each malformed entry; the evidence gathered before QA, a stale
+report removed when a final round has no diff, and codex being unavailable not
+failing the step; a rejected verdict — invalid, missing, or another sprint's —
+leaving the issue log and `state.json` untouched; a blocking issue counted once
+per verdict, dropped when it does not recur, never counted twice when the same
+verdict is recorded again; and each stopping rule printed when it holds and not
+before.
 
 **60 cases over the team build**: every way two builders' paths can overlap, the
 path forms a plan may not use, a commit that takes exactly one builder's files and
@@ -1687,14 +1799,16 @@ not exist recording nothing at all, a resolved report that cannot be withdrawn, 
 withdrawal staying final whatever a later verdict says, a resolved or withdrawn
 defect reported again being a new report, and a damaged log line being skipped.
 
-**51 cases over the cost ledger**: usage summed across every request rather than
+**58 cases over the cost ledger**: usage summed across every request rather than
 the last, a final response that reaches the transcript after the hook has started
 still being counted, a streamed response counted once, a re-stopped agent's snapshot
 superseding rather than adding, the hook exiting 0 on every malformed input while
-recording an unreadable transcript as `null` rather than zero, and entries from a
-pre-0.10.0 `state.json` kept out of token totals.
+recording an unreadable transcript as `null` rather than zero, entries from a
+pre-0.10.0 `state.json` kept out of token totals, and the wall clock: agents that
+ran side by side counted once, short gaps counted as time between agents, a long
+one kept apart as a pause.
 
-These thirteen are tested and the prompts are not, because these thirteen fail
+These scripts are tested and the prompts are not, because these fail
 *silently* — the last one is the exception that checks the prompts, for the one
 property of a prompt that fails the same way. If an agent is told to write a file
 Claude Code refuses it, the refusal arrives mid-run and the loop halts. If `place`

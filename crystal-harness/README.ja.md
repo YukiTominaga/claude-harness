@@ -181,6 +181,24 @@ GitHub CLI が必要です。`config.json` の `harness.issueLoop` は任意で�
 - **0.24.0 で進行中だった issue** は、そのまま引き継がれます。次の回がそのブランチから worktree を作り、
   ワーカーを付けます。
 
+**0.26.0 で、1スプリントにかかる時間を短くしました。移行が必要なものはありません。** 進行中の run も
+そのまま続けられます。アップデート後に変わる点は次のとおりです。
+
+- **contract の作業は、デフォルトで低い effort で動きます。** スプリントの contract を起草・修正する
+  generator は、定義の `xhigh` ではなく `high` で起動し、contract をレビューする evaluator は `high`
+  ではなく `medium` で起動します。実装、修正、QA はこれまでどおりです。`harness.agentOptions` で、
+  ステップごとに変えられます。
+- **QA ラウンド前後の機械的な手順を、オーケストレーターが2つのコマンドで済ませます。**
+  `round.py before-qa` は codex レビュー、テスト変更レポート、ルールの照合を同時に実行します。
+  `round.py after-qa` は verdict を検証して記録し、`state.json` を更新し、当てはまる停止ルールを
+  添えてラウンドの報告を出します。束ねられる側のスクリプトは変わっていません。
+- **新しい設定が3つあります。どれも、設定するまで何も変わりません。** `browserVerification: "final"`
+  (ブラウザは final assessment だけ)、`contractReview: false`(contract を evaluator がレビュー
+  しない)、`agentOptions`(ステップごとの effort とモデル)です。どれも何かを手放します。
+  「[スプリントを短くする](#スプリントを短くする)」を参照してください。
+- **`ledger.py report` が、時間がどこに使われたかを示します。** ステップ別の表(遅い順)と、
+  経過時間のうちエージェントの合間に使われた分です。
+
 ## クイックスタート
 
 ```
@@ -384,6 +402,11 @@ hook は少しだけ待つ必要もあります。Claude Code がエージェン
 これがあるのは、この設計で繰り返し必要になる最も重要な判断が「*この部品はまだコストに見合っているか*」
 であり、それは文章からは答えられないからです。`/crystal-harness:status` は `ledger.py report` の出力
 (エージェント別とラウンド別の表、run 全体に占める evaluator の割合)をそのまま表示します。
+レポートは、経過時間がどこに使われたかも示します。ステップ別の表(フェーズとエージェントの組を
+遅い順に並べたもの)と、「Wall clock」の行です。この行は、run の経過時間を、エージェントの中で
+使われた時間(並行して動いたエージェントは1回だけ数えます)と、その合間の時間に分けます。合間の時間は、
+オーケストレーターのセッション自身の手番と、それが実行するスクリプトにかかった分です。30分を超える
+空きは中断(block、セッションの終了)として数え、どちらにも入れません。
 
 台帳がなければ、後述の「何を外すか」の節はただの意見です。台帳があれば、「evaluator は直近
 4スプリントで何も見つけておらず、run のコストの 38% を占めた」は事実になります。
@@ -486,7 +509,8 @@ hook は少しだけ待つ必要もあります。Claude Code がエージェン
   "harness": {
     "useEvaluator": true,
     "contextReset": true,             // false → フェーズをまたいで同じエージェントを使い続ける
-    "browserVerification": false,     // true → Playwright で UI を操作する
+    "browserVerification": false,     // true → Playwright で UI を操作する。"final" → final assessment のときだけ
+    "contractReview": true,           // false → contract は validate_contract.py が確認するだけで、誰もレビューしない
     "codexReview": "auto",            // "auto" | true | false
     "teamBuild": false,               // true → 最初のビルドを builder の teammate に分担させる
     "maxBuilders": 3,                 // チームビルドのときだけ: builder の数の上限
@@ -496,6 +520,11 @@ hook は少しだけ待つ必要もあります。Claude Code がエージェン
     "maxRevisionsPerSprint": 5,
     "maxAcceptanceCriteria": 20,      // スプリント contract あたりの上限。validate_contract.py が強制
     "maxFinalQaRounds": 5,
+    "agentOptions": {                 // 任意: 各ステップのエージェントを起動するときの effort とモデル
+      "contract":       { "effort": "high" },    // この2つがデフォルト。
+      "contractReview": { "effort": "medium" },  // 書かなかったステップは、エージェントの定義どおりに動く
+      "sprintQa":       { "model": "sonnet" }    // 例。ステップは contract、contractReview、build、revision、sprintQa、finalQa
+    },
     "issueLoop": {                    // 任意。読むのは /crystal-harness:loop だけ
       "workerPermissionMode": "auto", // ワーカーの起動に必須。デフォルトなし: "auto" | "acceptEdits" | "dontAsk" | "bypassPermissions"
       "maxParallel": 5,               // 同時に動かすワーカーのセッション数。1〜10
@@ -528,6 +557,11 @@ feature ordering で決まり、ループが止まるのは停止ルールに当
 カバーし、何をカバーしないかは後述の「検証モード」を参照してください。価値がインターフェースにある
 run と、出荷するつもりのものの final assessment では、オンにしてください。
 
+`browserVerification: "final"` はその中間です。スプリントの QA は headless で採点し、final assessment
+ではインターフェースを操作します。`contractReview` と `agentOptions` も、1スプリントの長さを決める
+設定です。3つとも、それぞれが何を手放すかと合わせて
+「[スプリントを短くする](#スプリントを短くする)」で説明しています。
+
 `codexReview` のデフォルトは `"auto"` です。「独立レビュー」を参照してください。
 
 `database` は見た目以上に重要です。evaluator はすべての書き込みをデータストアを直接読んで確認するので、
@@ -540,8 +574,9 @@ headless モードでは、バックエンドも実行可能なテストスイ�
 
 ### 各エージェントが使うモデル
 
-`config.json` ではなく、エージェントのフロントマターで設定しています。新しいモデルが出たら、
-最初に見直すべき箇所です。
+エージェントのフロントマターで設定しています。新しいモデルが出たら、最初に見直すべき箇所です。
+`config.json` の `harness.agentOptions` を使うと、定義には触らずに、run の特定のステップだけ
+effort やモデルを変えられます。
 
 | エージェント | モデル | Effort | 理由 |
 | --- | --- | --- | --- |
@@ -554,6 +589,50 @@ headless モードでは、バックエンドも実行可能なテストスイ�
 generator を `xhigh` から `medium` に下げるほうが、どれかのエージェントを Sonnet 5 のような安いモデルに
 替えるより、はるかにコストが変わります。安いモデルに手を伸ばす前に、自分の出力を見ながら effort を
 振ってみてください。
+
+デフォルトで定義より低い effort で起動するステップが2つあります。スプリントの contract を起草・修正する
+generator は `high`、contract をレビューする evaluator は `medium` です。contract の作業は、すでにある
+仕様をもとにした短くて型の決まった文書作りです。それを generator 本来の effort で行うと、スプリントごとに
+実装1ステップ分に近い時間がかかっていました。
+
+実装そのものは、この対象ではありません。実装は generator の `xhigh` のまま動き、デフォルトでそれを
+下げるものはなく、下の「スプリントを短くする」手段にも実装の effort を下げることは含めていません。
+作るものの品質はこの effort から来ていて、修正ラウンドが1回増えれば、effort を下げて浮いた時間より
+多くの時間がかかるからです。
+
+### スプリントを短くする
+
+1スプリントは、contract、contract レビュー、実装、(codex レビュー、)QA という、順番に動く5つの
+エージェントでできています。ラウンドが fail するたびに、実装と QA がもう1回ずつ加わります。
+あなたのスプリントがそのどこに時間を使っているかは、`ledger.py report` が示します。「By step」の表が
+フェーズとエージェントの組を遅い順に並べ、「Wall clock」の行が、経過時間のうちエージェントの中ではなく
+合間に使われた分を示します。以下の設定を変える前に、まずこれを見てください。
+
+0.26.0 が設定なしで行い、何も手放さないもの:
+
+- **QA の前に集める証拠を、同時に集めます。** これまでは、codex レビューが終わるのを待ってから、
+  テスト変更レポートとルールの照合を始めていました。`round.py before-qa` は3つを一緒に実行します。
+- **オーケストレーターがラウンドごとに使う手数が、大きく減ります。** verdict の検証、issue の記録、
+  あなたの報告への答えの記録、提案の回収、`state.json` への点数の転記、blocking issue が何回
+  戻ってきたかの集計、台帳からのラウンドの数字の取得は、それぞれ1手でした。しかも1手ごとに会話全体を
+  読み直します。`round.py after-qa` はこれを1手で行い、当てはまる停止ルールも、モデルに計算させず
+  自分で出力します。
+- **contract の起草とレビューを、低い effort で行います**(上記)。
+
+あなたがオンにできるものと、それぞれの代償:
+
+| 設定 | 何が減るか | 何を手放すか |
+| --- | --- | --- |
+| `"browserVerification": "final"` | 毎スプリントの QA でのブラウザ操作。ラウンドの中で群を抜いて大きい部分です。スプリントの QA は `headless`、final assessment は `browser` モードで採点します。 | final assessment まで、ブラウザ専用の基準は誰も確認せず、design・originality・craft も採点されません。何にも配線されていないコントロールは、それを作ったスプリントではなく最後に見つかるので、final assessment のラウンドが増えます。 |
+| `"agentOptions": {"sprintQa": {"model": "sonnet"}}` | スプリントの QA を、より速く安い evaluator にします。API の欠陥検出の実測では、Sonnet 5.5 は Opus 5.5 と同等(3回実行で 39 件中 38 件、対して1回実行で 13 件中 13 件)で、コストは 1/3〜2/5 でした。 | この実測は、インターフェースの判断や長いビルドについては何も示していません。根拠になるのは `headless` のスプリント QA(`"final"` にしたときの形)に対してであり、`finalQa` に対してではありません。 |
+| `"contractReview": false` | スプリントあたりエージェント1体。レビューが修正を求めた場合は、さらに最大2体。 | すべての基準がテスト可能で、「あること」ではなく深さをカバーしているか、という確認。上限、スコープの数、既知の issue は、引き続き `validate_contract.py` が強制します。曖昧な基準は QA の段階で `not_verified` や食い違いとして表に出るので、レビューより高くつきます。 |
+
+`"final"` と `sprintQa` の Sonnet 化は、組み合わせて使う想定です。前者によってスプリントの QA が、
+後者を実測したのと同じ種類の確認になります。
+
+これらを使っても変わらないこと: generator と evaluator はコンテキストを共有しない別々のエージェントの
+ままで、verdict はスクリプトが検証し、run が終わるのは final assessment が pass したときだけです。
+ブラウザを少しでも求めていれば、その final assessment は `browser` モードです。
 
 ## ループの仕組み
 
@@ -582,7 +661,8 @@ generator を `xhigh` から `medium` に下げるほうが、どれかのエー
 
    言い回しの修正は evaluator が自分で書く amendment(`accepted-with-amendments`)で済ませる。
    contract を差し戻すのは4種類の指摘だけで、修正はその指摘が名指しした箇所だけを直す。最大2ラウンド
-   で、それでも合意できなければエスカレーションする。
+   で、それでも合意できなければエスカレーションする。`contractReview: false` のときはこのステップを
+   飛ばす。contract は `validate_contract.py` が確認するだけで、誰もレビューしない。
 4. **実装。** 新しい generator が実装する。チェックポイントごとに commit し、プロジェクト自身の
    build / typecheck / test を実行して自分の失敗を直し、`build-notes.md` に「完了したこと」「部分的なこと」
    「手を付けなかったこと」を書く。あなたが報告した欠陥のうちまだ open のものは、そのスプリントが
@@ -660,9 +740,14 @@ headless モードで免除される3つは、描画されたインターフェ�
 
 | モード | いつ | 何を採点するか | pass できるか |
 | --- | --- | --- | --- |
-| `browser` | `browserVerification: true` で Playwright が応答した | 6観点すべて | できる |
-| `headless` | `browserVerification: false` | product depth、functionality、code quality | できる |
-| `degraded` | `browserVerification: true` なのに Playwright が応答**しなかった** | 届いた範囲だけ | **できない** |
+| `browser` | このラウンドでブラウザが求められていて、Playwright が応答した | 6観点すべて | できる |
+| `headless` | このラウンドでブラウザが求められていない | product depth、functionality、code quality | できる |
+| `degraded` | このラウンドでブラウザが求められているのに、Playwright が応答**しなかった** | 届いた範囲だけ | **できない** |
+
+`browserVerification: true` はすべてのラウンドでブラウザを求め、`false` はどのラウンドでも求めません。
+`"final"` は final assessment で求め、スプリントの QA では求めません。したがって、この設定のもとで
+`headless` で採点されたスプリントは、設定どおりに動いた結果であり、カバー範囲を失ったラウンドでは
+ありません。degraded が2回続いたら止まる、というルールの数にも入りません。
 
 下の2つの区別が、この機能の設計のすべてです。**headless は「誰も頼んでいない検証」、degraded は
 「頼まれたのに実行できなかった検証」です。** run が、設定されたカバー範囲を黙って失うことはありません。
@@ -1422,7 +1507,9 @@ crystal-harness/
 ├── scripts/
 │   ├── guard_harness_artifacts.py       # PreToolUse hook が実行する担当範囲のポリシー
 │   ├── inject_harness_context.py        # ここに run があるとき SessionStart で通知する
-│   ├── ledger.py                        # コスト台帳: SubagentStop hook、codex 分の追記、集計
+│   ├── ledger.py                        # コスト台帳: SubagentStop hook、codex 分の追記、集計(エージェント別・ラウンド別・ステップ別、経過時間の内訳)
+│   ├── round.py                         # QA ラウンド前後の機械的な手順: 前に集める証拠、後の verdict の検証と記録
+│   ├── settings.py                      # config.json がラウンドに求めること: ブラウザを使うラウンド、contract レビュー、ステップごとの effort とモデル
 │   ├── test_changes.py                  # ラウンドがテストに何をしたか: 削除、skip、コマンドの差し替え
 │   ├── merge_verdicts.py                # 観点ごとの verdict → 1つの verdict.json + qa.md。無理なら何も出さない
 │   ├── team_build.py                    # 分担表: 検査、有効化、builder ごとのコミット、後始末の検査、名前のゲート
@@ -1451,6 +1538,7 @@ crystal-harness/
 │   ├── test_reported_issues.py
 │   ├── test_issue_loop.py
 │   ├── test_returned_files.py
+│   ├── test_round.py
 │   └── test_subagent_filenames.py
 ├── .mcp.json                            # Playwright MCP
 └── README.md
@@ -1477,6 +1565,7 @@ python3 crystal-harness/scripts/test_plans.py
 python3 crystal-harness/scripts/test_reported_issues.py
 python3 crystal-harness/scripts/test_issue_loop.py
 python3 crystal-harness/scripts/test_returned_files.py
+python3 crystal-harness/scripts/test_round.py
 python3 crystal-harness/scripts/test_subagent_filenames.py
 ```
 
@@ -1516,10 +1605,19 @@ contract に存在しない ID を参照する amendment や修正メモ。そ�
 skip、`.only`、`xfail`、テストコマンドの差し替えや削除、テストのツリー外へのリネーム)と、警告を
 出してはいけない正当な変更のそれぞれ。
 
-**verdict の統合に 52 ケース**: 2つの点のうち低いほうが残ること、すべての issue が残ること、1つの
+**verdict の統合に 56 ケース**: 2つの点のうち低いほうが残ること、すべての issue が残ること、1つの
 観点の fail がラウンドを fail にすること、再現結果は issue に注記されるだけで issue を消さないこと、
-報告された不具合への答えは、受け入れ基準を担当する観点からだけ採り、ほかの観点からは採らないこと。
+報告された不具合への答えは、受け入れ基準を担当する観点からだけ採り、ほかの観点からは採らないこと、
+`browserVerification: "final"` が final のラウンドでは screen の観点を求め、スプリントでは求めないこと。
 加えて、観点の欠落から別コミットを採点したファイルまで、統合そのものを拒否する20通りあまり。
+
+**ラウンドの手順と設定に 74 ケース**: `browserVerification` の値ごとに、どのラウンドがブラウザを
+使うか。「ブラウザなし」と読まずに拒否する値のすべて。ステップごとの effort とモデルの、デフォルトと
+不正な書き方のそれぞれ。QA の前に集める証拠、差分のない final のラウンドで古いレポートを消すこと、
+codex が使えなくても手順が失敗しないこと。却下された verdict(不正なもの、無いもの、別スプリントの
+もの)が issue の記録にも `state.json` にも何も残さないこと。blocking issue を verdict ごとに1回だけ
+数え、再発しなければ落とし、同じ verdict を2度記録しても2度は数えないこと。各停止ルールが、
+当てはまるときにだけ出力されること。
 
 **チームビルドに 60 ケース**: 2体の担当パスが重なりうるすべての形、分担表で使えないパスの書き方、
 1体の builder のファイルだけを取り込み他の builder のファイルには触れないコミット、`check` が報告する
@@ -1596,13 +1694,15 @@ pull request に refresher が付き、動くたびに新しいジョブにな�
 pull request を開くのは、完了していてその issue から始めた plan に対してだけで、draft であること、
 承認ラベルを付けるコードがどこにもないこと。
 
-**コスト台帳に 51 ケース**: 最後の1リクエストではなく全リクエストを合計すること、hook の開始後に
+**コスト台帳に 58 ケース**: 最後の1リクエストではなく全リクエストを合計すること、hook の開始後に
 transcript へ届いた最後の応答も数えること、ストリームで複数行に
 分かれた応答を1回だけ数えること、複数回停止したエージェントのスナップショットを加算せず置き換えること、
 hook がどんな不正な入力でも exit 0 で終わり、読めない transcript をゼロではなく `null` として記録
-すること、0.10.0 より前の `state.json` のエントリをトークン合計に入れないこと。
+すること、0.10.0 より前の `state.json` のエントリをトークン合計に入れないこと、経過時間の内訳では、
+並行して動いたエージェントを1回だけ数え、短い空きをエージェントの合間の時間に、長い空きを中断として
+分けること。
 
-プロンプトではなくこの13個をテストしているのは、この13個が*気づかれないまま*壊れるからです
+プロンプトではなくこれらのスクリプトをテストしているのは、これらが*気づかれないまま*壊れるからです
 (最後の1つは例外的にプロンプトを検査しますが、それはプロンプトのこの性質が同じように気づかれないまま
 壊れるからです)。
 

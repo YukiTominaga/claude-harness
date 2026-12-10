@@ -153,7 +153,8 @@ missing field / unknown id → 4xx and no row changes).
   either verification mode; "when the user clicks Delete, the row disappears from
   the list" is only checkable in a browser. A criterion phrased around the
   datastore result keeps its evidence when `harness.browserVerification` is
-  `false`, and one phrased around the rendering does not. When both matter, name
+  `false` — or `"final"`, where every sprint is graded without a browser — and
+  one phrased around the rendering does not. When both matter, name
   the gesture and the result in the same criterion rather than writing two.
 - **Depth, not just presence.** For each scope item, ask what verbs the domain
   implies — create, edit, delete, reorder, drag, undo — and make sure each one in
